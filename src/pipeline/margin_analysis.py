@@ -1,3 +1,17 @@
+"""DEPRECATED (v4). Kept unchanged because the v3.0.0 numbers were produced by it.
+
+Known defects:
+  * uses output_hidden_states[31], the INPUT to layer 31 (output of layer 30),
+    for both crossing-α and the PPL fine grid -> scores Phi-2 with layer 31
+    skipped (baseline last-token PPL 80.7 instead of 63.3);
+  * loads ce_projection/seeds/ (add) weights even for op=mult;
+  * W_self / PCA controls use cross_model/microsoft_phi_2_L31_acts.npy,
+    collected with "+" prompts only;
+  * scores argmax over "n" tokens (no space) without lm_head bias.
+
+Replaced by: src/pipeline/crossing_eval.py (crossing-α, per-class) and
+src/pipeline/ppl_eval.py (perplexity), both on artifacts/residual_cache/.
+"""
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 

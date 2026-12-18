@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""7-step pipeline: cache → CE projection → L31 patch → perplexity → cross-model → controls → margin analysis.
+"""8-step pipeline: cache → CE projection → L31 patch → perplexity → cross-model → controls → margin analysis → closed-form control.
 Seeds 42–46, ops add + mult.
 Requires grokked model weights committed via LFS (`git lfs pull` first).
 """
@@ -129,6 +129,34 @@ def main():
             print(f"[run]  margin_analysis op={op} (seeds {seed_str})")
             run_step("margin_analysis.py", seed_str, op)
             print(f"[done] margin_analysis op={op}")
+
+    # ---- Step 8: Closed-form control (v4) ----
+    # L31 is Phi-2's last layer, so one cached forward pass (residual at L31,
+    # last position) turns every W / α experiment into algebra.
+    # 8a cache_residuals: ~18 min/op.  8b closed_form_probe: W_closed vs W_CE,
+    # row/null-space split, α sweep.  8c closed_form_kl: full-vocab KL + greedy acc.
+    # 8d greedy_eval: all W (W_CE, closed, controls) re-trained on " n"/"n" rows, greedy metric (~40 min/run).
+    # 8e pareto_eval: accuracy-vs-KL curves.  8f ppl_eval: WikiText PPL with the L31 OUTPUT (fixes margin_analysis off-by-one).
+    # 8g crossing_eval: per-example crossing-α / per-class on the true L31 output (replaces margin_analysis part 5).
+    for op in OPS:
+        suf = "_mult" if op == "mult" else ""
+        for script, sentinel in [
+            ("cache_residuals.py", ARTIFACTS / "residual_cache" / f"phi2_L31_last{suf}.npy"),
+            ("closed_form_probe.py", ARTIFACTS / "closed_form" / f"summary{suf}.md"),
+            ("closed_form_kl.py", ARTIFACTS / "closed_form" / f"kl_summary{suf}.md"),
+            ("greedy_eval.py sp", ARTIFACTS / "greedy_eval" / f"summary_sp{suf}.md"),
+            ("greedy_eval.py n", ARTIFACTS / "greedy_eval" / f"summary_n{suf}.md"),
+            ("pareto_eval.py", ARTIFACTS / "greedy_eval" / f"pareto_summary{suf}.md"),
+            ("ppl_eval.py", ARTIFACTS / "greedy_eval" / f"ppl_summary{suf}.md"),
+            ("crossing_eval.py", ARTIFACTS / "greedy_eval" / f"crossing_summary{suf}.md"),
+        ]:
+            if sentinel.exists():
+                print(f"[skip] {script} op={op}")
+            else:
+                print(f"[run]  {script} op={op}")
+                name, *extra = script.split()
+                run_step(name, op, *extra)
+                print(f"[done] {script} op={op}")
 
     print(f"=== Pipeline finished at {datetime.now()} ===")
 

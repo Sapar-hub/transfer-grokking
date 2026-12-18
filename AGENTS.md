@@ -5,7 +5,7 @@ Research repo: Do grokked transformers learn scale-invariant geometric represent
 - **Model A (small):** 2 layers, d_model=128, d_mlp=512
 - **Model B (big):** 6 layers, d_model=512, d_mlp=2048
 - **Task:** (a + b) mod 97 with direct token IDs (0–96)
-- **Pipeline:** `src/pipeline/` (7 active scripts + auxiliary)
+- **Pipeline:** `src/pipeline/` (10 active scripts + auxiliary)
 - **Archive:** `archive/` (dead ends and superseded experiments)
 - **Artifacts:** `artifacts/`
 - **Paper:** `paper/main.tex`
@@ -24,7 +24,7 @@ Configs live in `src/model.py`:
 - `SmallTransformer()` returns `Transformer(CFG_SMALL)` for backward compat
 
 ## Pipeline Orchestration
-`run_pipeline.py` (repo root) runs all 7 steps for seeds 42–46, ops add+mult:
+`run_pipeline.py` (repo root) runs all 8 steps for seeds 42–46, ops add+mult:
 ```bash
 python run_pipeline.py
 ```
@@ -45,6 +45,13 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | `random_baseline.py` | Control: one-hot + random untrained network, L31 α-sweep | core (step 6) |
 | `self_projection.py` | Control: train W_self from Phi-2's own L31 acts | control |
 | `margin_analysis.py` | Multi-seed crossing-α + per-class + perplexity fine grid (v3.0.0 correction) | correction (step 7) |
+| `cache_residuals.py` | Cache Phi-2 L31 residual (last pos) for all P² prompts + head weights | v4 (step 8a) |
+| `closed_form_probe.py` | W_closed = pinv(U_ans)·W_U_slm vs W_CE; row/null-space split; α sweep on cache | v4 (step 8b) |
+| `closed_form_kl.py` | Full-vocab KL, greedy accuracy, "n" vs " n" baseline on cache | v4 (step 8c) |
+| `greedy_eval.py` | Core results under greedy metric; trains W_CE/closed/controls on " n" (sp) or "n" rows on cache | v4 (step 8d) |
+| `pareto_eval.py` | Greedy accuracy vs full-vocab KL curves (injection ratio sweep) for W_CE / closed / one-hot MLP | v4 (step 8e) |
+| `ppl_eval.py` | Last-token WikiText-2 PPL with correct L31 output + legacy reproduction | v4 (step 8f) |
+| `crossing_eval.py` | Per-example crossing-α, per-class SD, flip stability on true L31 output (restricted "n" + greedy) | v4 (step 8g) |
 
 ### Utilities (`src/`)
 | Script | Purpose |
@@ -94,6 +101,7 @@ See `archive/INDEX.md` for the full one-line-per-file mapping to FINDINGS.md.
 6. `src/pipeline/random_baseline.py` → standalone (only needs small model weights)
 7. `src/pipeline/self_projection.py` → must run before margin_analysis.py
 8. `src/pipeline/margin_analysis.py` → loads W_self/W_ce_scaled/W_ce_pca from self_projection
+9. `src/pipeline/cache_residuals.py` → then `closed_form_probe.py` and `closed_form_kl.py` (need steps 1–2 + W_CE seeds)
 
 `run_pipeline.py` automates all dependencies.
 
@@ -101,7 +109,7 @@ See `archive/INDEX.md` for the full one-line-per-file mapping to FINDINGS.md.
 ```bash
 source .venv/bin/activate
 
-# Pipeline (7 steps, all seeds, both ops)
+# Pipeline (8 steps, all seeds, both ops)
 python run_pipeline.py
 
 # Or individual steps:
@@ -118,6 +126,12 @@ python src/pipeline/random_baseline.py 42 add --partial
 python src/pipeline/random_baseline.py 42 mult --partial
 python src/pipeline/margin_analysis.py "42" add
 python src/pipeline/margin_analysis.py "42" mult
+python src/pipeline/cache_residuals.py add      # ~18 min/op, once
+python src/pipeline/closed_form_probe.py add    # seconds
+python src/pipeline/closed_form_kl.py add       # ~1 min (loads lm_head)
+python src/pipeline/greedy_eval.py add sp        # ~40 min (trains 5 W_CE + 7 controls); "n" = v1–v3 rows
+python src/pipeline/pareto_eval.py add           # ~10 min, needs greedy_eval sp + n
+python src/pipeline/ppl_eval.py add              # ~3 min first time (caches 300 WikiText L31 states)
 
 # Train from scratch
 python src/pipeline/train_small.py add
@@ -162,6 +176,11 @@ Scripts skip computation if a cache file exists. All paths relative to repo root
 | `margin_analysis.py` | `artifacts/margin_analysis/per_class_crossing.csv` | itself (cache) |
 | `margin_analysis.py` | `artifacts/margin_analysis/perplexity_fine_grid.csv` | itself (cache) |
 | `margin_analysis.py` | `artifacts/margin_analysis/perplexity_fine_grid.png` | itself (cache) |
+| `cache_residuals.py` | `artifacts/residual_cache/phi2_L31_last{_mult}.npy` (9409×2560) | `closed_form_probe.py`, `closed_form_kl.py` |
+| `cache_residuals.py` | `artifacts/residual_cache/phi2_head.pt` (answer lm_head rows + final LN) | `closed_form_probe.py` |
+| `closed_form_probe.py` | `artifacts/closed_form/{summary,alpha_sweep,similarity}{_mult}.*` | — |
+| `closed_form_kl.py` | `artifacts/closed_form/{kl_summary,kl}{_mult}.*` | — |
+| `greedy_eval.py` | `artifacts/greedy_eval/{summary,greedy}_{n,sp}{_mult}.*`, `weights_{n,sp}{_mult}/*.pt` | itself (weights cache) |
 | `generate_paper_figures.py` | `artifacts/final/paper_figures/*.png` | itself (cache) |
 
 **Note:** `{_mult}` = `""` for addition, `"_mult"` for multiplication. Suffixed variants live alongside their unsuffixed counterparts. `seeds{_mult}` → `seeds/` for add, `seeds_mult/` for mult. `l31_patch{_mult}` → `l31_patch/` for add, `l31_patch_mult/` for mult.
@@ -200,6 +219,10 @@ Scripts skip computation if a cache file exists. All paths relative to repo root
 - **Layernorm in W_CE training breaks α<1.0 patching (CRITICAL):** `src/pipeline/ce_projection.py` trains W_CE through `final_layernorm` by default. This is faithful to Phi-2's architecture for logit-lens evaluation but makes W_CE dependent on layernorm statistics. During L31 patching at α<1.0, the mixed signal has different statistics → alignment degrades monotonically with lower α. If patching at α<1.0 is the goal, train W_CE without layernorm (remove `final_layernorm` kwarg). Logit lens accuracy is already 1.0 in either case.
 - **Multiplication model dir**: `artifacts/small_mult/best_model.pth` (not `artifacts/small/`). The `{_mult}` suffix convention applies consistently.
 
+- **L31 = last Phi-2 layer → patch is algebra.** `logits = lm_head(final_layernorm((1-α)·h31 + α·W·f))`. Any experiment that only changes W or α should use `artifacts/residual_cache/` instead of re-running Phi-2 (cache reproduces `l31_patch.py` exactly).
+- **`output_hidden_states[i]` is the INPUT to layer i (index 0 = embeddings) (CRITICAL):** `hidden_states[31]` is the output of layer 30; `hidden_states[32]` is already `final_layernorm(L31 output)`. `margin_analysis.py` used `hidden_states[31]` for both crossing-α and the PPL fine grid, i.e. scored Phi-2 with layer 31 skipped (baseline PPL 80.7 vs true 63.3; v3 "99.8 at α=0.995" reproduces only under that bug). Use a forward hook on `model.model.layers[31]` (as `l31_patch.py` / `cache_residuals.py` do). Audit (all `src/` + `archive/`): `margin_analysis.py` is the only user of `hidden_states[...]`; every other script (incl. L10 in `ce_projection.py`, `l31_patch.py`, `cross_model_probe.py`) uses forward hooks = layer output. `margin_analysis.py` also loads `ce_projection/seeds/` (add) weights for mult runs, and its controls use the add-only `cross_model/microsoft_phi_2_L31_acts.npy`; superseded by `crossing_eval.py` / `ppl_eval.py`.
+- **Answer-token convention ("n" vs " n"):** pipeline scores argmax over `tokenizer.encode(str(n))` (no space), but the prompt ends with ` =` and Phi-2 puts ~83–85% mass on " n" and ~0.1% on "n". Restricted accuracy ≠ what greedy decoding emits (e.g. add α=0.995: 0.976 restricted vs 0.842 greedy; mult 0.977 vs 0.608). Report `gen_acc` from `closed_form_kl.py` alongside.
+
 ## Key Findings
 1. cos_sim between different-dim residual streams plateaus at ~0.30 regardless of conditioning
 2. Linear separability partially transfers (probe = 0.93–0.94) even when cos_sim is low
@@ -220,3 +243,4 @@ Scripts skip computation if a cache file exists. All paths relative to repo root
 17. **Multiplication baseline bug (historical).**
 18. **Multiplication label imbalance confound (CRITICAL for control interpretation).**
 19. **Self-projection controls.** See `docs/FINDINGS.md` for full findings 12–19.
+20. **Closed-form equivalence (v4).** W_closed = pinv(U_ans)·W_U_slm (no training) matches W_CE across the α sweep (α=1: add 1.000/1.000, mult 0.998/1.000). 84% of ‖W_CE‖² lies outside the answer-row space and is functionally inert (removing it: Δacc ≤ 0.006, KL not lower). The α S-curve is set by scale (‖W_CE f‖≈0.3 vs ‖h31‖≈230): rescaled to ‖h31‖, α=0.3 gives ≥0.995 restricted accuracy. **Under the greedy metric with " n" rows** (`greedy_eval.py`): W_CE reaches gen_acc 0.983/0.982 (add/mult) at α=0.995 vs 0.84/0.61 with v1–v3 "n" rows; closed form trails W_CE slightly (scaled α=0.2: 0.915 vs 0.955 add, 0.936 vs 0.988 mult) but at lower KL. Linear controls fail; one-hot MLP is partial (α=1: 0.90 add, 0.44 mult).
