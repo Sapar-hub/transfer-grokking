@@ -3,8 +3,6 @@
 % NeurIPS style — use preprint for arXiv, swap to final for camera-ready
 % Using the NeurIPS 2024 style file (unmodified) — the NeurIPS 2026 template
 % was not yet published as of this paper's preparation (July 2026).
-% NeurIPS style files have been formatting-stable across recent years;
-% no NeurIPS-specific formatting deviations are expected.
 \usepackage[preprint]{neurips_2024}
 
 \usepackage[utf8]{inputenc}
@@ -23,13 +21,17 @@
 \usepackage{appendix}
 \usepackage[expansion=false]{microtype}
 
-% Glyph for grokking
-\newcommand{\grok}{C{}}
 \newcommand{\al}{\alpha}
 \newcommand{\p}{\mathcal{P}}
+% answer-token conventions: " n" (space-prefixed, what Phi-2 emits after " =") vs "n"
+\newcommand{\sptok}{\texttt{\textvisiblespace n}}
+\newcommand{\ntok}{\texttt{n}}
+\newcommand{\Wce}{W_{\text{CE}}}
+\newcommand{\Wcl}{W_{\text{closed}}}
+\newcommand{\src}[1]{{\scriptsize\texttt{#1}}}
 
-\title{Transfer Grokking: Linear Projection of Fourier Representations\\
-        Across Model Residual Streams}
+\title{A Closed-Form Bridge from a Grokked Transformer\\
+        to an LLM's Last Layer}
 
 \author{%
   Saparmyradov Saparmyrat \\
@@ -42,33 +44,28 @@
 \maketitle
 
 \begin{abstract}
-  Grokked transformers learn perfectly generalizing modular arithmetic circuits
-  that encode discrete Fourier features in their residual stream.
-  Transferring these compiled representations into large language models (LLMs)
-  would enable neural reuse of structured knowledge, but prior attempts have
-  found two independent barriers: (1) mean-squared-error (MSE) projection
-  training produces weight matrices that are perfectly probeable yet misaligned
-  with the target LLM's unembedding directions, and (2) injecting the projected
-  representation at intermediate layers corrupts the LLM's remaining computation.
-  We show that both barriers are resolvable.
-  Training the projection via cross-entropy through a frozen unembedding layer
-  achieves perfect logit-lens accuracy ($1.0$), while injecting at the final
-  layer (L31 for Phi-2) achieves perfect task accuracy ($1.0$) at full strength
-  ($\alpha = 1.0$), while intermediate injection strengths ($\alpha \leq 0.7$)
-  leave both task accuracy and language-modeling perplexity statistically
-  indistinguishable from Phi-2's unpatched baseline, with accuracy reaching
-  $1.0$ only at full replacement ($\alpha = 1.0$).  This sharp threshold is
-  exact across all five seeds and both operations; fine-resolution analysis
-  reveals the transition is a steep but continuous S-curve compressed into
-  $\Delta\alpha \approx 0.05$ (86\% of non-baseline examples), which a
-  coarse 5-point grid represented as an apparent step (Section~5).  The
-  underlying mechanism is a layernorm-induced norm mismatch
-  between the projected state and the residual stream (Section~7).
-  Results replicate across modular addition and multiplication (both mod~97),
-  demonstrating that the transferred representation is task-agnostic.
-  Our findings suggest that grokked and language-model representations are
-  fundamentally commensurable{\;-\;}the bottleneck is not geometric but
-  operational, and resolvable by targeting the last layer.
+  We map the final hidden state of a small transformer grokked on modular
+  arithmetic ($a \circ b \bmod 97$) into the last-layer residual stream of
+  Phi-2 with a linear map $W$, and ask what the map has to learn.
+  Training $W$ by cross-entropy through Phi-2's frozen final layernorm and
+  unembedding (as in v1--v3 of this paper) is unnecessary: a closed-form map,
+  the pseudo-inverse of the answer-token unembedding rows composed with the
+  grokked model's own unembedding, reproduces the trained map's behaviour
+  without any training. 84\% of the trained map's energy lies in directions
+  the unembedding cannot see and is functionally inert.
+  The sharp accuracy threshold near full replacement ($\alpha \to 1$) reported
+  in v1--v3 is set by a single quantity, the injected norm relative to the
+  residual ($\|\Wce f\| / \|h\| \approx 0.14\%$, a consequence of layernorm
+  scale invariance); rescaled, the bridge reaches greedy accuracy $0.955$
+  (addition) and $0.988$ (multiplication) at a working point with full-vocabulary
+  KL of $2.05$ and $1.22$ nats.  On the accuracy--KL frontier the closed form
+  matches or exceeds the trained map on addition and trails it by 3--5 points
+  on multiplication; a one-hot MLP control with the same objective stays far
+  below ($0.62$ vs.\ $0.81$--$0.85$ and $0.33$ vs.\ $0.95$--$0.98$ at
+  KL~$\le 1$).  Transfer is demonstrated for Phi-2 only.
+  This version corrects ten errors in v1--v3 (Section~\ref{sec:erratum}),
+  including the answer-token convention, a skipped layer in the perplexity
+  evaluation, and a cross-model probe that any random map passes.
 \end{abstract}
 
 \section{Introduction}
@@ -76,423 +73,419 @@
 
 Mechanistically interpretable circuits discovered in small transformers
 trained on algorithmic tasks---such as the discrete Fourier features that
-implement modular arithmetic~\cite{nanda2023progress,chughtai2023summing}---offer
-a unique window into how neural networks implement structured computation.
-These circuits are sparse, precise, and perfectly generalizing.  A natural
-question is whether they can be \emph{transferred} into large language models
-(LLMs) as reusable computational primitives.
+implement modular arithmetic~\cite{nanda2023progress,chughtai2023summing}---are
+sparse, precise and perfectly generalizing.  A natural question is whether such
+a compiled representation can be spliced into a large language model (LLM).
 
-Prior work on transferring representations between neural networks has
-largely focused on measuring similarity
-(SVCCA~\cite{raghu2017svcca}, CKA~\cite{kornblith2019cka}),
-stitching representations~\cite{bansal2021stitching,merullo2024stitching},
-or steering model behavior via activation vectors
-(CAA~\cite{rimsky2024caa},
-activation addition~\cite{turner2023activation},
-inference-time intervention~\cite{li2023inference}).
-These approaches either diagnose alignment or modify LLM behavior, but they
-stop short of transferring the \emph{entire computational content} of a
-grokked circuit into an LLM's residual stream.
+Prior work on relating representations across networks has focused on
+measuring similarity (SVCCA~\cite{raghu2017svcca}, CKA~\cite{kornblith2019cka}),
+stitching~\cite{bansal2021stitching,merullo2024stitching}, or steering with
+activation vectors (CAA~\cite{rimsky2024caa}, activation
+addition~\cite{turner2023activation}, inference-time
+intervention~\cite{li2023inference}).  We study a narrower question: a linear
+map $W: \mathbb{R}^{128} \to \mathbb{R}^{2560}$ from a grokked model's final
+hidden state into the last residual stream of Phi-2, evaluated by what Phi-2
+then \emph{emits}.
 
-We identify and resolve two independent barriers to such transfer:
+Earlier versions of this paper framed the result as resolving two barriers,
+loss misalignment (MSE vs.\ cross-entropy) and injection depth (L10 vs.\ L31).
+Re-analysis with cached last-layer residuals shows a simpler picture:
 \begin{enumerate}[leftmargin=*,nosep]
-\item \textbf{Loss misalignment.} Training a linear projection $W: \mathbb{R}^{128}
-  \rightarrow \mathbb{R}^{2560}$ between the grokked model's hidden state and the
-  LLM's residual stream using MSE produces a weight matrix whose output is
-  probeable ($1.0$ accuracy) yet decodes to near-random logits
-  ($0.012$).  Training $W$ via cross-entropy through the frozen unembedding
-  layer resolves this, achieving perfect logit-lens accuracy ($1.0$).
-
-\item \textbf{Injection depth.} Even with a correctly trained $W$, injecting the
-  projected state at intermediate layers (e.g., L10 of Phi-2) degrades accuracy
-  because the remaining computation is corrupted.  Injecting at the final layer
-  (L31) avoids this, achieving perfect task accuracy ($1.0$) at $\alpha = 1.0$.
-  Language-modeling quality is unaffected at any $\alpha < 1.0$ and collapses
-  only at full override ($\alpha = 1.0$), where perplexity increases by
-  7--8 orders of magnitude.
+\item \textbf{The trained bridge has a closed form.}
+  $\Wcl = \mathrm{pinv}(U_{\text{ans}}\,\Gamma\, C)\, W_U^{\text{SLM}}$
+  ($U_{\text{ans}}$: Phi-2's unembedding rows of the answer tokens; $\Gamma, C$:
+  layernorm gain and centering; $W_U^{\text{SLM}}$: the grokked model's own
+  unembedding) matches the CE-trained map across the whole injection sweep.
+  Training adds nothing on addition and 3--5 accuracy points on
+  multiplication at matched KL (Section~\ref{sec:ce}).
+\item \textbf{The injection threshold is a norm effect.}  Because the final
+  layernorm is scale invariant, injection strength and the map's norm are one
+  parameter.  The CE-trained map collapses to $0.14\%$ of the residual norm,
+  which produces the v1--v3 ``flat until $\alpha\approx0.99$'' curve; rescaling
+  removes it (Section~\ref{sec:l31}).
+\item \textbf{The grokked features matter.}  Additive input features
+  (one-hot or a random network) provably cannot generalize the sum to held-out
+  pairs; a nonlinear one-hot control transfers far worse than the grokked
+  features at equal cost (Section~\ref{sec:controls}).
 \end{enumerate}
-
-Both results replicate across modular addition and multiplication (mod~97),
-confirming the findings are operation-agnostic.
+Every number in this version is produced by a script in the repository; the
+script is named next to each table.
 
 \section{Setup}
 \label{sec:setup}
 
 \paragraph{Grokked model.}
-We train a 2-layer transformer ($d_{\text{model}}=128$, $d_{\text{MLP}}=512$)
-on $(a + b) \bmod 97$ with 30\% of the $97^2$ pairs, using weight decay $1.0$
-and full precision.  Training runs for up to 100,000 epochs with rolling-window
-grokking detection (10-epoch window of validation accuracy $\geq 0.99$).  The
-model uses direct token IDs (0--96) as both input and output, with a
-vocabulary size of 97.  The same architecture is also trained on
-$(a \times b) \bmod 97$ and groks successfully.
+A 2-layer transformer ($d_{\text{model}}=128$, $d_{\text{MLP}}=512$) is trained on
+$(a + b) \bmod 97$ with 30\% of the $97^2$ pairs, weight decay $1.0$, and
+rolling-window grokking detection; the same architecture is trained on
+$(a \times b) \bmod 97$.  Inputs and outputs are direct token IDs (0--96).
+The bridge reads the residual stream after the last block at the final
+position, $f \in \mathbb{R}^{128}$.
 
-\paragraph{LLM target.}
-We use Microsoft Phi-2~\footnote{\url{https://huggingface.co/microsoft/phi-2}}
-($d_{\text{model}}=2560$, 32 layers) as the primary target LLM.
-Phi-2 encodes all numbers 0--96 as single BPE tokens (token IDs 15--6659),
-making downstream evaluation of modular arithmetic well-defined---unlike
-other LLMs whose tokenizers split multi-digit numbers into subword tokens,
-preventing lm-head-based evaluation.
+\paragraph{Target LLM and prompt.}
+Microsoft Phi-2\footnote{\url{https://huggingface.co/microsoft/phi-2}}
+($d_{\text{model}}=2560$, 32 layers) with prompt
+\texttt{"\# ({a} {op} {b}) \% 97 ="} (\texttt{op} $\in\{+,*\}$; all prompts are
+9 tokens).  All numbers 0--96 are single tokens both with and without a leading
+space.  After the trailing ``\texttt{\ =}'' Phi-2 places $83$--$85\%$ of its
+mass on the space-prefixed tokens \sptok{} and ${\approx}0.1\%$ on the bare
+tokens \ntok{}; its top-1 token is \sptok{} for $92\%$ (addition) and $97\%$
+(multiplication) of prompts \src{closed\_form\_kl.py}.  v4 therefore uses the
+\sptok{} rows as answer tokens; v1--v3 used \ntok{} (Section~\ref{sec:erratum}).
 
-\paragraph{Projection layer.}
-A linear layer $W \in \mathbb{R}^{2560 \times 128}$ (no bias) maps the
-grokked model's penultimate-layer hidden states to Phi-2's residual stream
-dimension.  The prompt template is
-\texttt{"\# ({a} {op} {b}) \% 97 ="} for both training and evaluation.
+\paragraph{Injection.}
+We replace the output of the last block (L31) at the last position by
+$h' = (1-\alpha)\,h + \alpha\, W f$; Phi-2 then applies only
+\texttt{final\_layernorm} and \texttt{lm\_head}.  Every experiment that varies
+$W$ or $\alpha$ is therefore algebra on one cached forward pass
+\src{cache\_residuals.py}, which reproduces live patching exactly.
 
-\paragraph{Evaluation metrics.}
-We report four metrics:
+\paragraph{Metrics.}
 \begin{enumerate}[leftmargin=*,nosep]
-\item \textbf{Logit lens accuracy:} accuracy of $W(h)$ projected through the
-  frozen $\texttt{lm\_head}$ (sliced to the 97 number-token logits).
-\item \textbf{Probe accuracy:} 97-way LogisticRegression accuracy on $W(h)$.
-\item \textbf{Patch accuracy:} accuracy after injecting the $\alpha$-interpolated
-  state $h' = (1-\alpha) \cdot h_{\text{LLM}} + \alpha \cdot W(h_{\text{grokked}})$
-  at a given layer.
-\item \textbf{Perplexity:} WikiText-2 last-token perplexity after patching.
+\item \textbf{Greedy accuracy} (primary): the full-vocabulary argmax is the
+  correct answer (\ntok{} or \sptok{}).  This is what decoding emits.
+\item \textbf{Restricted accuracy} (v1--v3): argmax over the 97 \ntok{} rows;
+  reported only for comparison.
+\item \textbf{Cost}: full-vocabulary $\mathrm{KL}(p_{\text{orig}}\,\|\,p_{\text{patched}})$
+  on the arithmetic prompts (main), and last-token WikiText-2 perplexity
+  (300 sequences) as a secondary check.
 \end{enumerate}
-Results are reported as mean~$\pm$~std over five random seeds (42--46).
+Accuracies are on the 2823 held-out pairs (the 30\% split); means $\pm$ std over
+five seeds (42--46) where stated.  Unpatched greedy accuracy is $0.248$
+(addition) and $0.044$ (multiplication).
 
-\section{Two Barriers to Transfer}
+\section{Background: Why MSE Fails and Why the Last Layer}
 \label{sec:barriers}
 
-\paragraph{The geometry -- linear separability gap.}
-Figure~\ref{fig:cos_probe} (adapted from prior experiments) summarizes the
-disconnect between representational similarity (cosine similarity) and linear
-separability (probe accuracy) across several transfer configurations.
-Small-to-small transfer achieves both perfect similarity and perfect
-separability ($1.0$, $1.0$).  Phi-2-to-Phi-2 shows a gap ($1.0$, $0.71$):
-activations from a single prompt template are perfectly self-similar
-($\cos=1.0$, trivially) yet only partially linearly separable for the
-arithmetic task (probe $0.71$), confirming that geometric identity does
-not guarantee full task-relevant structure even within a single model.
-The Clean Experiment (Small-to-Big, same tokenizer) retains high
-separability ($0.94$) despite low cosine similarity ($0.30$), while the
-Embed Patch bypasses the tokenizer altogether and achieves high similarity
-($0.82$) but near-zero separability ($0.01$).
+\paragraph{Similarity is not separability.}
+Figure~\ref{fig:cos_probe} summarizes earlier transfer configurations:
+representational similarity (cosine) and linear separability (probe accuracy)
+come apart.  Phi-2's own last-layer states under a single template are only
+partially separable for the arithmetic task (probe $0.709$,
+\src{cross\_model\_recheck.py}).
 
-{\centering
 \begin{figure}[ht]
   \centering
   \includegraphics[width=0.48\textwidth]{../artifacts/final/paper_figures/figure_a_cos_probe.png}
-  \caption{\textbf{Cosine similarity vs.\ probe accuracy.}
-  Four transfer configurations reveal a consistent gap between representational
-  similarity and linear separability.  The $y=x$ diagonal marks perfect
+  \caption{\textbf{Cosine similarity vs.\ probe accuracy} for four earlier
+  transfer configurations (from v1--v3).  The $y=x$ diagonal marks perfect
   alignment.}
   \label{fig:cos_probe}
 \end{figure}
-\par}
 
-\paragraph{Barrier~1: MSE misalignment.}
-Training $W$ by minimizing the MSE between $W(h_{\text{grokked}})$ and
-$\text{L10}(h_{\text{Phi-2}})$ produces a projection whose output is perfectly
-probeable by a 97-way logistic regression ($1.0$) but decodes to near-random
-logits through the frozen lm\_head ($0.012$).  The probe's success confirms
-that the arithmetic information is present in $W(h)$---the bottleneck is
-coordinate alignment with the unembedding directions, not information loss.
-MSE treats all 2560 dimensions equally, but the lm\_head's weight vectors
-define a privileged set of decoding directions.  Minimizing pixel-level
-distance does not align with those directions.
+\paragraph{MSE targets the wrong thing.}
+Training $W$ to minimize MSE to Phi-2's L10 states gives an output that is
+perfectly probeable ($1.0$) but decodes to near-random logits through the
+frozen unembedding ($0.012$; Figure~\ref{fig:mse_vs_ce}).  MSE weighs all 2560
+dimensions equally, while decoding depends only on the directions spanned by
+the answer rows.  Cross-entropy through the frozen
+$\texttt{final\_layernorm}\rightarrow\texttt{lm\_head}$ fixes this (logit-lens
+$1.0$).  Section~\ref{sec:ce} shows that what CE learns is available in
+closed form.
 
-\paragraph{Barrier~2: Injection depth.}
-Even with a perfectly aligned $W$, injecting at intermediate layers
-(e.g., L10) yields accuracy consistently below baseline for both MSE and CE
-projections (Table~\ref{tab:l10_sweep} in Appendix~\ref{app:l10}).  The
-injected state overwrites the LLM's ongoing computation---at L10, 21 layers
-of remaining processing are corrupted by a signal unrelated to the natural
-language context.
+\paragraph{Depth.}
+Injected at L10, neither map moves accuracy beyond noise around the unpatched
+baseline (Appendix~\ref{app:l10}).  At L31 nothing but the final layernorm and
+unembedding follows the injection, so the effect of $W$ is exactly computable.
 
-\section{CE Training Resolves Barrier~1}
-\label{sec:ce}
-
-\paragraph{Training procedure.}
-We train $W: \mathbb{R}^{128} \rightarrow \mathbb{R}^{2560}$ by minimizing
-cross-entropy through the frozen lm\_head.  The lm\_head's weight matrix
-$\text{LM} \in \mathbb{R}^{51200 \times 2560}$ is sliced row-wise to the 97
-number-token rows ($\text{LM}_{\text{num}} \in \mathbb{R}^{97 \times 2560}$).
-The forward pass is:
-\[
-  \mathcal{L} = \text{CE}(\text{LM}_{\text{num}} \cdot W(h_{\text{grokked}}),\; y)
-\]
-where $y$ is the ground-truth answer (0--96).  $W$ is trained with AdamW
-($\text{lr}=10^{-3}$, $\text{wd}=10^{-2}$) for 5,000 epochs on the same
-70/30 train-test split.  No layer-normalization layers are included---the
-gradient flows directly through the linear chain $W \rightarrow \text{LM}$,
-ensuring $W$ must learn to produce states along the lm\_head's decoding
-directions.
-
-\paragraph{Results.}
 \begin{figure}[ht]
   \centering
   \includegraphics[width=0.48\textwidth]{../artifacts/final/paper_figures/figure_b_mse_vs_ce.png}
-  \caption{\textbf{MSE vs.\ CE projection.}
-  CE training achieves perfect logit-lens accuracy ($1.0$) while MSE
-  training yields near-random decoding ($0.012$).  Both projections are
-  perfectly probeable ($1.0$).  The dashed line marks the Phi-2 baseline
-  ($0.235$).}
+  \caption{\textbf{MSE vs.\ CE projection} (v1--v3, restricted metric, 200
+  evaluation pairs).  CE reaches logit-lens accuracy $1.0$; MSE $0.012$.  Both are
+  perfectly probeable.  Dashed line: unpatched Phi-2 ($0.235$ on these 200 pairs).}
   \label{fig:mse_vs_ce}
 \end{figure}
 
-CE-trained $W$ achieves perfect logit-lens accuracy ($1.0$) on the held-out
-test set, resolving Barrier~1 completely.  The probe on $W(h)$ also achieves
-$1.0$, confirming no information is lost.  Crucially, $W_{\text{CE}}$ learns
-to produce states along the lm\_head's decoding directions, not along the
-Phi-2 residual's natural basis---cosine similarity with L10 target
-activations is effectively zero ($-0.0005$).  This confirms that the MSE
-objective was the sole cause of the logit-lens misalignment; the information
-was never missing, only misdirected.
+\section{The Trained Bridge Has a Closed Form}
+\label{sec:ce}
 
-For multiplication mod~97, CE training likewise achieves $W_{\text{CE}}$
-with logit-lens accuracy $1.0$, demonstrating the approach is
-operation-agnostic.
+\paragraph{CE training.}
+$\Wce\in\mathbb{R}^{2560\times128}$ (no bias) minimizes
+\[
+  \mathcal{L} = \mathrm{CE}\big(U_{\text{ans}}\;\mathrm{LN}(\Wce f),\; y\big),
+\]
+where $\mathrm{LN}$ is Phi-2's frozen \texttt{final\_layernorm} and
+$U_{\text{ans}}\in\mathbb{R}^{97\times2560}$ the frozen answer rows of
+\texttt{lm\_head}, with AdamW ($\text{lr}=10^{-3}$, $\text{wd}=10^{-2}$), 5000
+full-batch epochs on the 70\% split.  (v1--v3 stated that no layernorm was
+included; the code always trained through it.)
 
-\paragraph{Validity check.}
-To verify that CE projection succeeds specifically because of the grokked
-model's Fourier structure---not because cross-entropy through a frozen
-lm\_head can fit any sufficiently-parameterized 128-dimensional input---we
-compare the grokked model against three linear controls: a random untrained
-network (25 draws: 5 sub-seeds~$\times$~5 main seeds), a one-hot encoding
-($194\rightarrow128$), and a wide one-hot encoding
-($194\rightarrow256$, matched parameter count to the grokked model's
-bottleneck width).  All are trained through the identical CE objective,
-lm\_head slice, and final-layernorm path as the mainline $W_{\text{CE}}$.
+\paragraph{Closed form.}
+Up to the bias and its scale, the layernorm acts as $x \mapsto \Gamma C x$
+(centering $C$, gain $\Gamma$), so the logits seen by the loss are linear in
+$Wf$: $\ell = A W f$ with $A = U_{\text{ans}}\Gamma C$.  The grokked model
+already has a linear readout of its answer, $\ell^{\text{SLM}} = W_U^{\text{SLM}}\Gamma^{\text{SLM}} C f$,
+which is correct on $99.9$--$100\%$ of pairs.  The minimum-norm $W$ that
+reproduces it through Phi-2's head is
+\[
+  \Wcl = \mathrm{pinv}(A)\; W_U^{\text{SLM}}\,\Gamma^{\text{SLM}} C .
+\]
+No training and no Phi-2 forward pass is involved.
+
+\paragraph{Equivalence.}
+Table~\ref{tab:closed} compares the two maps at matched norm.  With v1--v3's
+\ntok{} rows, $\Wcl$ reaches restricted accuracy $1.000$ (addition) and $0.998$
+(multiplication) at $\alpha=1$, against $1.000$ for $\Wce$, and tracks it
+across the sweep.  Under the greedy metric with \sptok{} rows the closed form
+trails slightly at equal $\alpha$ but sits at lower KL; on the accuracy--KL
+frontier (Section~\ref{sec:l31}) it matches or exceeds $\Wce$ on addition.
+
+\paragraph{Most of $\Wce$ is inert.}
+Only $16\%$ ($19\%$ for multiplication) of $\|\Wce\|_F^2$ lies in the
+97-dimensional row space of $A$; the remaining $84\%$ ($81\%$) is invisible to
+the head.  Removing it leaves accuracy unchanged at every $\alpha$ and does not
+lower KL; the invisible part alone never moves accuracy above baseline.  Five
+seeds give nearly orthogonal matrices (cosine $0.15$ addition, $0.19$
+multiplication) whose visible maps agree (logit CKA $0.99$, $0.98$), which is
+why v1--v3 observed identical results across seeds.
 
 \begin{table}[ht]
   \centering
-  \caption{Control experiments for CE projection (mean~$\pm$~std over 5 seeds,
-            with 25 draws for the random condition).}
-  \label{tab:controls}
-  \begin{tabular}{lcccc}
+  \caption{Trained vs.\ closed-form bridge, restricted accuracy (\ntok{} rows,
+  as in v1--v3) on 2823 held-out pairs.  Closed form rescaled to the mean
+  $\|\Wce f\|$.  \src{closed\_form\_probe.py}}
+  \label{tab:closed}
+  \begin{tabular}{llccccccc}
     \toprule
-    Condition & Add LL & Add probe & Mult LL & Mult probe \\
+    & $W$ & $\al{=}0$ & $0.9$ & $0.98$ & $0.99$ & $0.995$ & $0.999$ & $1$ \\
     \midrule
-    Random & $0.000 \pm 0.000$ & $0.000 \pm 0.000$ & $0.015 \pm 0.001$ & $0.015 \pm 0.001$ \\
-    One-hot & $0.000 \pm 0.000$ & $0.000 \pm 0.000$ & $0.019 \pm 0.000$ & $0.020 \pm 0.000$ \\
-    One-hot (wide) & $0.000 \pm 0.000$ & $0.000 \pm 0.000$ & $0.019 \pm 0.000$ & $0.020 \pm 0.000$ \\
+    Add & $\Wce$ (seed 42) & 0.257 & 0.316 & 0.499 & 0.718 & 0.976 & 1.000 & 1.000 \\
+        & $\Wcl$           & 0.257 & 0.320 & 0.510 & 0.751 & 0.977 & 1.000 & 1.000 \\
+        & $\Wce$ visible part   & 0.257 & 0.316 & 0.499 & 0.718 & 0.976 & 1.000 & 1.000 \\
+        & $\Wce$ invisible part & 0.257 & 0.257 & 0.257 & 0.257 & 0.258 & 0.240 & 0.010 \\
     \midrule
-    Grokked & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ \\
+    Mult & $\Wce$ (seed 42) & 0.044 & 0.055 & 0.209 & 0.654 & 0.977 & 1.000 & 1.000 \\
+         & $\Wcl$           & 0.044 & 0.055 & 0.233 & 0.667 & 0.955 & 0.998 & 0.998 \\
+         & $\Wce$ visible part   & 0.044 & 0.055 & 0.209 & 0.653 & 0.977 & 1.000 & 1.000 \\
+         & $\Wce$ invisible part & 0.044 & 0.044 & 0.044 & 0.044 & 0.044 & 0.043 & 0.012 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-All three linear controls fail completely on addition and remain at or near
-chance on multiplication (chance~$\approx$~1.9\% rather than
-$1/97 \approx 1.0\%$, since label~0 occurs at twice the frequency of other
-labels in the multiplication task---always predicting~0 alone accounts for
-the small non-zero control values).  None of the linear controls approach the
-grokked model's perfect logit-lens accuracy on either task.  The
-$128\rightarrow2560$ bottleneck evidently cannot encode task-relevant structure
-from unstructured or purely combinatorial inputs regardless of parameter count;
-only the grokked model's circular Fourier features provide the necessary
-geometry for CE projection to succeed.
+\section{Controls: What the Grokked Features Contribute}
+\label{sec:controls}
 
-A supplementary nonlinear control (one-hot~$\rightarrow$~ReLU~$\rightarrow$~128,
-with bias) partially closes this gap
-(logit-lens $0.700 \pm 0.027$ on addition, $0.449 \pm 0.048$ on
-multiplication) but remains well short of the grokked model's $1.0$ on both
-tasks.\footnote{The nonlinear control's hidden layer includes a bias term,
-giving it slightly more capacity than the bias-free linear controls above; its
-lower multiplication score is consistent with the same label-imbalance effect
-(a per-class breakdown shows near-perfect accuracy on the majority label but
-37--58\% on the remaining 96 classes) combined with multiplication's greater
-representational complexity relative to addition.}
+We train the same CE objective (\sptok{} rows, same layernorm and head) on
+three inputs that lack the grokked structure: an untrained network of the same
+architecture (5 draws), a one-hot encoding of $(a,b)$ ($194\to128\to2560$,
+linear), and a one-hot MLP ($194\to128$, ReLU with bias, $\to2560$).
 
-\section{L31 Injection Resolves Barrier~2}
+\begin{table}[ht]
+  \centering
+  \caption{Controls.  Probe: 97-way logistic regression on $W(\cdot)$
+  \src{controls\_probe.py}.  Greedy accuracy at full replacement ($\al=1$)
+  \src{greedy\_eval.py}.  Best greedy accuracy at KL~$\le 1$ over all
+  injection strengths \src{pareto\_eval.py}.  Mean $\pm$ std over draws/seeds
+  where given.}
+  \label{tab:controls}
+  \small
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{3}{c}{Addition} & \multicolumn{3}{c}{Multiplication} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    Input & probe & $\al{=}1$ & KL$\le$1 & probe & $\al{=}1$ & KL$\le$1 \\
+    \midrule
+    Random net (5) & $0.000$ & $0.000$ & --- & $0.015$ & $0.011$ & --- \\
+    One-hot linear & $0.000$ & $0.000$ & --- & $0.015$ & $0.018$ & --- \\
+    One-hot MLP    & $0.937$ & $0.903$ & $0.620$ & $0.793$ & $0.440$ & $0.332$ \\
+    \midrule
+    Grokked, $\Wce$ (5) & $1.000$ & $1.000$ & $0.811$ & $1.000$ & $0.997$ & $0.977$ \\
+    Grokked, $\Wcl$     & ---     & $1.000$ & $0.848$ & ---     & $0.985$ & $0.947$ \\
+    \bottomrule
+  \end{tabular}\\[2pt]
+  {\footnotesize --- for linear controls: greedy accuracy never exceeds the
+  unpatched baseline at any $\al$.}
+\end{table}
+
+\paragraph{Additive features cannot generalize the sum.}
+The linear controls score exactly $0.000$ on addition, below chance ($1/97$).
+This is structural, not a pipeline error.  For $(a+b)\bmod 97$, the pair
+$(a,c)$ determines $b$, so the correct class $c$ of a held-out pair never
+co-occurs with either operand in training.  A classifier whose class scores
+are additive in the operands, $s_c = u_c(a)+v_c(b)$, learns to suppress classes
+it never saw with $a$ or $b$, and ranks the correct one last.  One-hot inputs
+are additive by construction; the untrained network's features are $99.8\%$
+additive ($R^2$ from $\text{one-hot}(a)\oplus\text{one-hot}(b)$).  For
+multiplication, $(a,c)$ determines $b$ unless $a=0$, so the only co-occurring
+class is $0$ and a probe on raw one-hot features scores exactly the share of
+such pairs ($0.025$ on its split).  The grokked features instead contain the interaction terms
+$\cos\omega a\cos\omega b-\sin\omega a\sin\omega b=\cos\omega(a+b)$: a linear
+map recovers $[\cos,\sin](\omega(a+b))$ from them with $R^2=0.94$ at their
+five best frequencies, against $0.001$ for the untrained network and $0$ for
+one-hot \src{additive\_probe\_check.py}.
+
+\paragraph{A nonlinear control transfers poorly at equal cost.}
+The one-hot MLP can build interactions and is probeable ($0.937$, $0.793$), yet
+at matched KL~$\le 1$ it reaches $0.62$ vs.\ $0.81$--$0.85$ for the grokked
+bridge on addition and $0.33$ vs.\ $0.95$--$0.98$ on multiplication
+(Figure~\ref{fig:pareto}).  Probe accuracy on $W(\cdot)$ is therefore not a
+transfer metric; the behaviour of the patched model is.
+
+\section{Injection Strength Is a Norm}
 \label{sec:l31}
 
-\paragraph{Motivation.}
-If the remaining layers after injection corrupt the signal, then injecting at
-the \emph{last layer}---where no further computation remains---should avoid
-this corruption entirely.  We test this hypothesis by injecting
-$h' = (1-\alpha) \cdot h_{\text{LLM}}^{(L)} + \alpha \cdot W_{\text{CE}}(h_{\text{grokked}})$
-at the final transformer block (L31 for Phi-2), sweeping $\alpha \in \{0.0,
-0.3, 0.5, 0.7, 1.0\}$.
+\paragraph{One parameter, not two.}
+Because the final layernorm is scale invariant (up to $\epsilon$),
+$(1-\al)h + \al k\,Wf$ and $h + t\,Wf$ with $t=\al k/(1-\al)$ give the same
+logits.  Each $W$ thus traces a single curve, parametrized by the injection
+ratio $r = \|t\,Wf\| / \|h\|$.  CE through a scale-invariant layernorm does not
+constrain $\|\Wce f\|$, and weight decay shrinks it: $\|\Wce f\| = 0.319$ vs.\
+$\|h_{31}\| = 225.8$ for addition (ratio $0.0014$, about $700\times$ smaller)
+and $0.254$ vs.\ $240.1$ for multiplication (ratio $0.0011$, about $950\times$)
+\src{closed\_form\_kl.py}.  At raw $\al\le0.9$ the injection is therefore
+negligible, and the whole transition happens at $\al\in[0.98,1]$.
 
 \begin{figure}[ht]
   \centering
-  \includegraphics[width=0.95\textwidth]{../artifacts/final/paper_figures/alpha_sweep_add.png}
-  \caption{\textbf{L31 $\alpha$-sweep for addition mod~97.}
-  Blue line: accuracy (left axis).  Red dashed line: perplexity (right axis,
-  log scale).  Gray dashed line: random baseline ($1/97 \approx 0.010$).
-  Shaded regions: $\pm 1$ std over 5 seeds (negligible at reported precision for accuracy).  Accuracy and perplexity are both
-  flat through $\alpha = 0.7$, then rise steeply to $1.0$ at $\alpha =
-  1.0$---a sharp threshold compressed into $\Delta\alpha \approx 0.05$ that
-  the coarse 5-point grid samples as a step.}
-  \label{fig:alpha_add}
+  \includegraphics[width=\textwidth]{../artifacts/final/paper_figures/v4_injection.png}
+  \caption{\textbf{Greedy accuracy and full-vocabulary KL vs.\ injection
+  ratio} $r=\|tWf\|/\|h_{31}\|$, addition (top) and multiplication (bottom).
+  Dotted lines: where raw $\al=0.99, 0.995, 0.999$ falls for the norm-collapsed
+  $\Wce$.  Gray dashed: $\Wce$ trained on v1--v3's \ntok{} rows.
+  \src{pareto\_eval.py}, \src{figures/generate\_v4\_figures.py}}
+  \label{fig:injection}
 \end{figure}
 
 \begin{table}[ht]
   \centering
-  \caption{L31 patch accuracy ($\alpha$-sweep, mean~$\pm$~std over 5 seeds).}
+  \caption{Greedy accuracy and KL (nats) under L31 injection.  Raw: $W$ as
+  trained.  Scaled: $Wf$ rescaled to $\|h_{31}\|$ before mixing.  $\Wce$: mean
+  over 5 seeds (std $\le 0.006$).  \src{greedy\_eval.py}}
   \label{tab:alpha_sweep}
-  \begin{tabular}{lcc}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{ll*{9}{c}}
     \toprule
-    $\alpha$ & Addition & Multiplication \\
+    \multicolumn{2}{l}{raw $\al$} & 0 & 0.5 & 0.9 & 0.95 & 0.98 & 0.99 & 0.995 & 0.998 & 1 \\
     \midrule
-    0.0 & $0.235 \pm 0.000$ & $0.030 \pm 0.000$ \\
-    0.3 & $0.250 \pm 0.000$ & $0.030 \pm 0.000$ \\
-    0.5 & $0.265 \pm 0.000$ & $0.030 \pm 0.000$ \\
-    0.7 & $0.288 \pm 0.002$ & $0.030 \pm 0.000$ \\
-    1.0 & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ \\
+    Add  & $\Wce$ acc & .248 & .254 & .312 & .375 & .514 & .751 & .983 & 1.00 & 1.00 \\
+         & $\Wce$ KL  & 0 & .000 & .006 & .028 & .187 & .757 & 2.76 & 8.97 & 16.4 \\
+         & $\Wcl$ acc & .248 & .252 & .301 & .349 & .468 & .626 & .931 & .999 & 1.00 \\
+         & $\Wcl$ KL  & 0 & .000 & .003 & .013 & .088 & .371 & 1.46 & 5.82 & 12.4 \\
+    \midrule
+    Mult & $\Wce$ acc & .044 & .045 & .052 & .066 & .187 & .659 & .982 & 1.00 & .997 \\
+         & $\Wce$ KL  & 0 & .000 & .002 & .007 & .048 & .204 & .979 & 5.56 & 14.2 \\
+         & $\Wcl$ acc & .044 & .044 & .052 & .066 & .169 & .567 & .934 & .997 & .985 \\
+         & $\Wcl$ KL  & 0 & .000 & .001 & .006 & .040 & .169 & .807 & 4.58 & 11.7 \\
+    \midrule
+    \multicolumn{2}{l}{scaled $\al$} & & & 0.05 & 0.1 & 0.2 & 0.3 & 0.5 & & \\
+    \midrule
+    Add  & $\Wce$ acc & & & .452 & .619 & .955 & .997 & 1.00 & & \\
+         & $\Wce$ KL  & & & .095 & .428 & 2.05 & 4.98 & 11.9 & & \\
+         & $\Wcl$ acc & & & .437 & .579 & .915 & .991 & 1.00 & & \\
+         & $\Wcl$ KL  & & & .057 & .265 & 1.35 & 3.48 & 9.05 & & \\
+    Mult & $\Wce$ acc & & & .165 & .628 & .988 & .999 & 1.00 & & \\
+         & $\Wce$ KL  & & & .041 & .194 & 1.22 & 3.80 & 10.5 & & \\
+         & $\Wcl$ acc & & & .133 & .479 & .936 & .993 & .997 & & \\
+         & $\Wcl$ KL  & & & .030 & .136 & .836 & 2.70 & 8.08 & & \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-\paragraph{Addition results.}
-At $\alpha = 1.0$, the injected state completely replaces the L31 residual and
-accuracy reaches $1.0$ (Table~\ref{tab:alpha_sweep}).  Accuracy at
-intermediate $\alpha$ is statistically flat at Phi-2's unmodified baseline
-($0.235$) through $\alpha = 0.7$, then transitions steeply to $1.0$ at full
-replacement---exact across all five seeds (42--46), with negligible
-variance ($\pm 0.002$) only at $\alpha = 0.7$.  Fine-resolution analysis
-reveals the transition is a continuous S-curve: 86\% of non-baseline
-examples first become correct within $\Delta\alpha \approx 0.05$
-($\alpha\in[0.95, 1.0]$), and every example that flips remains correct
-through all higher $\alpha$ (zero non-monotonic in a 73-point
-spot-check).  The coarse 5-point grid resolves only two samples in this
-interval ($\alpha=0.7$ and $\alpha=1.0$), producing the apparent step.
+\paragraph{Shape of the transition.}
+Per example, the first raw $\al$ at which the greedy output becomes correct
+lies in $[0.95,1]$ for $85\%$ of examples that are not already correct at
+$\al=0$ (addition) and $98\%$ (multiplication), on the v1--v3 grid of 74
+values; every example that flips stays correct at all larger $\al$
+(multiplication: $99.6\%$) \src{crossing\_eval.py}.  The transition is
+continuous; its location is the norm ratio above.
 
-The mechanism is a norm mismatch introduced by training $W_{\text{CE}}$
-through Phi-2's frozen \texttt{final\_layernorm}.  Because layernorm is
-scale-invariant, the cross-entropy objective does not constrain the magnitude
-of $W_{\text{CE}}$'s output; weight decay drives it toward a small norm
- ($\|W_{\text{CE}}(h)\| \approx 0.32$ vs.\ $\|h_{\text{Phi-2}}\| \approx 225.8$
-at L31, a ratio of $0.0014$).  At any $\alpha < 1.0$ this small-norm signal is
-negligible next to Phi-2's own residual; only at $\alpha = 1.0$, where
-Phi-2's own state is fully zeroed out, does the injected signal have any
-influence on the output.  Perplexity mirrors this exactly: flat at $\sim 63.3$
-through $\alpha = 0.7$, then catastrophic at $\alpha = 1.0$ ($5.64 \times
-10^{9}$, roughly $8$ orders of magnitude above baseline).
+\paragraph{Accuracy--cost frontier.}
+Figure~\ref{fig:pareto} plots greedy accuracy against KL over a dense sweep of
+$r$.  On addition the closed form lies on or above the trained map everywhere
+($0.848$ vs.\ $0.811$ at KL~$\le1$; $0.688$ vs.\ $0.655$ at KL~$\le0.5$).  On
+multiplication CE adds $3$--$5$ points at KL $0.25$--$1$ ($0.739$ vs.\ $0.689$,
+$0.911$ vs.\ $0.871$, $0.977$ vs.\ $0.947$).  Training on v1--v3's \ntok{} rows
+is dominated by \sptok{} rows on both tasks \src{pareto\_eval.py}.
 
-\paragraph{Multiplication results.}
-Multiplication shows the identical pattern, with an even flatter intermediate
-region: accuracy is pinned at the random-baseline-adjacent $0.030$ for all
-$\alpha \leq 0.7$, then transitions steeply to $1.0$ at $\alpha = 1.0$, exact across all
-five seeds.  The norm ratio for multiplication
- ($\|W_{\text{CE}}(h)\| \approx 0.25$ vs.\ $\|h_{\text{Phi-2}}\| \approx 225.8$,
-ratio $\approx 0.0011$) is consistent with addition's, confirming the
-mechanism is operation-agnostic.  Perplexity at $\alpha = 1.0$ reaches
-$6.10 \times 10^{8}$, similarly catastrophic and similarly flat below it.
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\textwidth]{../artifacts/final/paper_figures/v4_pareto.png}
+  \caption{\textbf{Greedy accuracy vs.\ KL} over all injection strengths.
+  Dotted line: KL $=1$ nat.  \src{pareto\_eval.py}}
+  \label{fig:pareto}
+\end{figure}
 
-\paragraph{Comparison with L10 injection.}
-For contrast, we also evaluate the L31-patched model against the original
-L10-patch approach from prior work.  At L10, CE-trained $W$ actually
-\emph{underperforms} MSE-trained $W$ ($0.26$ vs.\ $0.305$ at $\alpha=0.5$);
-both values are within noise of the unpatched baseline ($0.235$), and the
-difference is not meaningful.
-This confirms that the injection depth---not the projection quality---was the
-primary confound in prior failures.  At L31, the remaining computation is
-zero, so any well-aligned injection signal dominates the residual.
-
-\section{Multi-task Validation}
-\label{sec:multitask}
-
-The experiments above establish that two barriers---MSE misalignment and
-injection depth---independently prevent transfer, and that both are
-resolvable.  To rule out task-specific confounds, we replicate the entire
-pipeline on $(a \times b) \bmod 97$:
-
-\begin{itemize}[nosep]
-\item \textbf{Grokking:} the small model groks multiplication successfully,
-  confirming the training protocol extends to more complex operations.
-\item \textbf{CE projection:} $W_{\text{CE}}$ achieves logit-lens accuracy
-  $1.0$ (seed~42: $0.025$ training loss, $100\%$ validation accuracy at
-  epoch~5,000).
-\item \textbf{L31 injection:} $\alpha=1.0$ achieves $1.0$ accuracy for both
-  operations; all $\alpha \leq 0.7$ remain statistically at baseline
-  ($0.235$ add, $0.030$ mult), confirming the sharp-threshold
-  pattern is not addition-specific.
-\end{itemize}
-
-The qualitative pattern is identical across tasks: CE resolves Barrier~1,
-L31 resolves Barrier~2.  Both operations exhibit the same
-sharp-threshold pattern---flat at baseline through $\alpha=0.7$,
-perfect at $\alpha=1.0$---confirming the norm-mismatch mechanism is
-operation-agnostic.
+\paragraph{Perplexity.}
+Last-token WikiText-2 perplexity of unpatched Phi-2 is $63.3$.  Injecting a
+random arithmetic state at L31 raises it to $81.3$ (addition, $+28\%$) and $69.8$
+(multiplication, $+10\%$) at the scaled working point $\al=0.2$, and to $95.1$ and
+$69.6$ at raw $\al=0.995$; the closed form costs less ($73.8$ and $69.6$ at the
+working point) \src{ppl\_eval.py}.  At full replacement perplexity reaches
+${\sim}10^{10}$ (addition) and ${\sim}6\times10^{8}$ (multiplication)
+(Appendix~\ref{app:seeds}).
 
 \section{Discussion}
 \label{sec:discussion}
 
-\paragraph{Two independent barriers.}
-Our results decompose the general problem of ``representation transfer
-between models'' into two orthogonal subproblems: (1) aligning the
-projection with the target model's decoding directions, and (2) choosing
-the correct injection depth.  Each barrier admits a distinct solution,
-and neither alone is sufficient.
+\paragraph{What is learned.}
+The bridge needs to do one thing: reproduce the grokked model's answer logits
+through Phi-2's head.  That target is linear and available in closed form;
+cross-entropy recovers it, plus a large component in the head's null space
+that has no effect.  The informative object is the grokked model's readout
+$W_U^{\text{SLM}}\Gamma^{\text{SLM}}C f$, and the informative property of $f$
+is that the sum (or product) is linearly decodable from it---which additive
+features cannot provide (Section~\ref{sec:controls}).
 
-\paragraph{Why CE works and MSE fails.}
-MSE is a dimension-uniform loss---it treats all 2560 features of the target
-residual stream equally.  The lm\_head, however, defines a small set of
-privileged directions (97 out of 2560 for our task) that determine decoding.
-A projection trained with MSE learns to reconstruct the full distribution of
-activations, not to align with these privileged directions.  CE through the
-frozen lm\_head forces $W$ to discover exactly those directions, because
-any deviation from them directly increases classification loss.
-This explains the stark gap in logit-lens accuracy ($0.012$ vs.\ $1.0$)
-despite identical probe performance.
+\paragraph{Full replacement is not independent evidence.}
+At $\al=1$ the patched logits are exactly the training objective's logits, so
+accuracy there reproduces the logit lens.  The informative results are the
+frontier (how much accuracy at what cost) and the controls at matched cost.
 
 \paragraph{Why the last layer.}
-Injecting at L10 degrades the LLM's remaining computation because the
-injected state carries task-specific Fourier structure unrelated to the
-natural language context.  Every subsequent layer attempts to integrate
-this foreign signal into its language-modeling computation, resulting in
-corrupted representations.  At the last layer (L31), no further computation
-remains---the residual stream is projected directly to logits.  An
-injection here replaces the final state without cascading effects.
-This mirrors the ``neural function call'' pattern: the last layer acts as
-a dispatch point where computation from another model can be spliced in.
+At L31 only the final layernorm and unembedding follow the injection, so the
+effect of $W$ is fully determined and computable.  Earlier layers would need a
+$W$ that survives the remaining computation; we do not address that case.
 
-It is important to note that the $\alpha=1.0$ result is partially
-guaranteed by construction: $W_{\text{CE}}$ is trained through the same
-frozen \texttt{final\_layernorm} $\rightarrow$ \texttt{lm\_head} path used
-at L31 evaluation, so the $\alpha=1.0$ accuracy reproduces the logit-lens
-accuracy from Section~4 rather than providing independent evidence.
-The informative content of the L31 injection experiment is therefore the
-layer dependence ($\text{L31} \gg \text{L10}$) and the norm-mismatch
-mechanism governing intermediate $\alpha$, not the $\alpha=1.0$ number in
-isolation.
+\paragraph{Limitations.}
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{One target model.}  Transfer is demonstrated for Phi-2 only.  For
+  Qwen2-Math-1.5B, whose tokenizer splits 87 of the 97 answers, the first token
+  emitted after the prompt is a space for all prompts, so a last-position patch
+  cannot set the answer digits (Appendix~\ref{app:crossmodel}).
+\item \textbf{Probing is not evidence of transfer.}  A probe on the patched
+  state succeeds for any injective map of sufficient norm, including a random
+  one; we report behaviour (greedy output) instead.
+\item \textbf{Cost.}  The working points cost $1$--$2$ nats of KL on the
+  arithmetic prompts and $10$--$28\%$ last-token perplexity on WikiText-2 when
+  applied unconditionally; we do not gate the injection on the prompt.
+\item \textbf{Task scope.}  Two modular operations, one prompt template.
+\end{itemize}
 
-\paragraph{Generality and limitations.}
-Our findings hold across two modular arithmetic operations (addition and
-multiplication) and across five random seeds.  The Phi-2 tokenizer's
-property of encoding all~\mbox{$0$--$96$} as single tokens was essential for
-lm-head-based evaluation---models with number-splitting BPE (e.g.,
-Qwen2-Math-1.5B, which splits 87/97 numbers) require alternative evaluation
-strategies (Appendix~\ref{app:crossmodel}).
+\section{Erratum to v1--v3}
+\label{sec:erratum}
 
-The primary limitation is that intermediate-strength injection provides no
-functional benefit: the transferred representation only influences model
-output once it nearly replaces the residual stream ($\alpha \gtrsim 0.98$),
-at which point language-modeling perplexity rises by a modest 25\% (PPL~99.8
-at $\alpha=0.995$, accuracy~0.98) before collapsing 8 orders of magnitude
-at $\alpha=1.0$ (Table~\ref{tab:seed_ppl}).  The transition is steep but
-continuous---accuracy climbs from baseline to $1.0$ within $\alpha\in[0.95,
-1.0]$ (a $\Delta\alpha\approx 0.05$ window), with no evidence of
-non-monotonic behavior---a consequence of training $W_{\text{CE}}$ through
-a scale-invariant final layernorm: the cross-entropy objective has no
-incentive to match the norm of Phi-2's own residual stream, so weight
-decay collapses $W_{\text{CE}}$'s output to a norm roughly
-100--200$\times$ smaller than the target activation.
-A natural fix---rescaling $W_{\text{CE}}$'s output to match
-$\|h_{\text{Phi-2}}\|$ at injection time, or adding an explicit norm-matching
-term to the training objective---is left to future work, along with exploring
-LoRA-style low-rank adapters as an alternative injection mechanism.
+Table~\ref{tab:erratum} lists the corrections.  Items 1, 5 and 10 change
+conclusions; the others change numbers or descriptions.  The direction of the earlier results
+(CE through the frozen head reaches logit-lens $1.0$; L31 injection reaches
+accuracy $1.0$ at full replacement; the threshold is a norm effect) stands.
 
-\paragraph{Broader implications.}
-Our results demonstrate that grokked and language-model representations are
-fundamentally commensurable---the bottleneck is operational, not geometric.
-This suggests a general principle: transferring a representation between
-models requires (1) aligning the projection with the target's output
-decoder, not its hidden-state geometry, and (2) injecting at a depth where
-no further target-model computation remains.  We conjecture that this
-principle generalizes beyond modular arithmetic to other structured tasks
-(e.g., board-game evaluation, symbolic reasoning) and other model pairs.
+\begin{table}[ht]
+  \centering
+  \caption{Corrections to v1--v3.  Source scripts in \texttt{src/pipeline/}.}
+  \label{tab:erratum}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{}r>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.2cm}@{}}
+    \toprule
+    & v1--v3 & v4 & Source \\
+    \midrule
+    1 & Answer rows: bare tokens \ntok{}. & Phi-2 emits \sptok{} after ``\texttt{\ =}'' ($83$--$85\%$ mass; \ntok{} ${\approx}0.1\%$). Restricted accuracy overstated greedy output (raw $\al=0.995$: $0.976$ vs.\ $0.842$ add, $0.977$ vs.\ $0.608$ mult). & \texttt{closed\_form\_kl}, \texttt{greedy\_eval} \\
+    2 & PPL $99.8$ at $\al=0.995$ ($+25\%$). & Fine-grid PPL skipped layer 31 (\texttt{hidden\_states[31]} is L30's output; baseline $80.7$ instead of $63.3$). Correct: $80.8$ (\ntok{} rows), $95.1$ (\sptok{}). & \texttt{ppl\_eval} \\
+    3 & Multi-seed multiplication margin analysis. & Used addition weights for multiplication; two controls have no generating script. Superseded. & \texttt{crossing\_eval} \\
+    4 & Norm ratio ${\approx}0.7\%$. & Divided by $\|h_{\text{L10}}\|$; against L31 it is $0.14\%$. & \texttt{closed\_form\_kl} \\
+    5 & Cross-model probe ${\ge}0.999$ at $\al=1$ ``regardless of architecture''. & Holds for any $W$ incl.\ random. Qwen $\al=0.5$: trained $0.947$, random $0.984$. Phi-2 $\al=0.5$: $0.713$ (published $0.9996$ predates the layernorm retraining). Transfer shown for Phi-2 only. & \texttt{cross\_model\_recheck} \\
+    6 & ``No layer-normalization layers are included.'' & $\Wce$ is trained through \texttt{final\_layernorm}; this is what makes its norm free. & \texttt{ce\_projection} \\
+    7 & L10 table; ``CE underperforms MSE at L10 ($0.26$ vs.\ $0.305$)''. & Multiplication column dated from a prompt with ``$+$''. Current: CE $0.305$, MSE $0.300$ at $\al=0.5$; both within noise of baseline. & \texttt{l31\_patch} \\
+    8 & Addition PPL at $\al=1$: $5.64\times10^9$. & $(1.07\pm0.12)\times10^{10}$. & \texttt{eval\_l31\_perplexity} \\
+    9 & Norm ``100--200$\times$ smaller''; mult $\|h\|=225.8$. & ${\approx}700\times$ (add), ${\approx}950\times$ (mult); mult $\|h_{31}\|=240.1$. & \texttt{closed\_form\_kl} \\
+    10 & Accuracy and perplexity unaffected for $\al\le0.7$; ``bottleneck resolved''. & Artifact of the collapsed norm and a 5-point grid. Rescaled, $\al=0.2$ gives $0.955$/$0.988$ at KL $2.05$/$1.22$. & \texttt{greedy\_eval} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
 
 \subsection*{Acknowledgments}
-We thank the NeurIPS community for feedback and the developers of the
-transformer-circuits library and HuggingFace Transformers for making this
-work possible.
+We thank the developers of HuggingFace Transformers for making this work possible.
 
 \bibliographystyle{plain}
 \bibliography{refs}
@@ -502,157 +495,105 @@ work possible.
 \appendixpage
 \addappheadtotoc
 
-\section{L10 Alpha Sweep}
+\section{L10 Injection}
 \label{app:l10}
 
-For completeness, Table~\ref{tab:l10_sweep} shows the accuracy of
-MSE- and CE-trained projections when injected at L10 of Phi-2, confirming
-that neither achieves meaningful transfer at this depth.
+Table~\ref{tab:l10_sweep} shows restricted accuracy (\ntok{} rows, 200 evaluation
+pairs, seed 42) when the MSE- and CE-trained maps are injected at L10 instead of L31.
+No condition moves accuracy beyond noise around the unpatched baseline before
+full replacement destroys it.
 
 \begin{table}[ht]
   \centering
-  \caption{L10 patch accuracy ($\alpha$-sweep, seed~42).}
+  \caption{L10 patch accuracy, seed 42, restricted metric.
+  \src{l31\_patch.py} (\texttt{comparison\_l10\_vs\_l31\_seed42.md})}
   \label{tab:l10_sweep}
-  \begin{tabular}{lccc}
+  \begin{tabular}{lcccc}
     \toprule
-    $\alpha$ & MSE (add) & CE (add) & CE (mult) \\
+    $\al$ & MSE (add) & CE (add) & MSE (mult) & CE (mult) \\
     \midrule
-    0.0 & 0.235 & 0.235 & 0.010 \\
-    0.3 & 0.290 & 0.265 & 0.010 \\
-    0.5 & 0.305 & 0.260 & 0.010 \\
-    0.7 & 0.280 & 0.230 & 0.005 \\
-    1.0 & 0.015 & 0.040 & 0.020 \\
+    0.0 & 0.235 & 0.235 & 0.030 & 0.030 \\
+    0.3 & 0.290 & 0.295 & 0.030 & 0.030 \\
+    0.5 & 0.300 & 0.305 & 0.035 & 0.035 \\
+    0.7 & 0.275 & 0.280 & 0.030 & 0.030 \\
+    1.0 & 0.005 & 0.000 & 0.025 & 0.005 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-\section{Multiplication Alpha-Sweep Figure}
-\label{app:mult_figure}
-
-\begin{figure}[ht]
-  \centering
-  \includegraphics[width=0.75\textwidth]{../artifacts/final/paper_figures/alpha_sweep_multiply.png}
-  \caption{\textbf{L31 $\alpha$-sweep for multiplication mod~97.}
-  Same format as Figure~\ref{fig:alpha_add}.  Accuracy is flat at the
-  random-adjacent baseline ($0.030$) through $\alpha=0.7$, then
-  transitions steeply to $1.0$ at $\alpha=1.0$---identical to addition.}
-  \label{fig:alpha_mult}
-\end{figure}
-
-\section{Cross-task Comparison}
-\label{app:cross_task}
-
-Figure~\ref{fig:cross_task} compares addition and multiplication accuracy
-side-by-side, highlighting the consistent pattern.
-
-\begin{figure}[ht]
-  \centering
-  \includegraphics[width=0.85\textwidth]{../artifacts/final/paper_figures/cross_task_comparison.png}
-  \caption{\textbf{Cross-task comparison.}
-  Addition (blue) and multiplication (orange) accuracy across $\alpha$ values.
-  Both tasks reach $1.0$ at $\alpha=1.0$; at every $\alpha \leq 0.7$ both
-  remain statistically at their respective baselines---the sharp-threshold
-  pattern is operation-agnostic.}
-  \label{fig:cross_task}
-\end{figure}
-
-\section{Failure-mode Details}
+\section{Failure-mode Details (v1--v3)}
 \label{app:failure}
 
-\paragraph{SVCCA + Noise Injection.}
-Prior work used SVCCA with $k=20$ to compare residual-stream representations.
-Raw CCA on 128-dimensional (Small) vs.\ 512-dimensional (Big) activations
-over $N=2823$ test points overfits to $\sim 1.0$; dimensionality reduction
-to $k=20$ gives meaningful alignment scores.  Layer-by-layer SVCCA reveals
-that layers align by position, not cross-functionally
-(e.g., Small[1] $\leftrightarrow$ Big[5] $= 0.835$).
+These earlier experiments are unaffected by the v4 corrections and are kept for
+context.
 
-Noise injection experiments calibrated to the embedding norm ($\sim 22.65$)
-used $\sigma \in \{0.05, 0.10, 0.20, 0.50\}$---higher $\sigma$ values
-($0.5, 1.0, 2.0$) completely destroy signal.  Steering vectors become
-indistinguishable from random directional vectors when cosine similarity
-drops below $\sim 0.7$.
+\paragraph{SVCCA + noise injection.}
+Raw CCA on 128- vs.\ 512-dimensional activations over $N=2823$ points overfits
+to $\sim 1.0$; SVCCA with $k=20$ gives meaningful scores.  Layers align by
+position, not function (Small[1] $\leftrightarrow$ Big[5] $= 0.835$).  Noise
+injection calibrated to the embedding norm ($\sim 22.65$) used
+$\sigma \in \{0.05, 0.10, 0.20, 0.50\}$; steering vectors become
+indistinguishable from random directions below cosine $\sim 0.7$.
 
 \paragraph{Clean Experiment (Small $\rightarrow$ Big).}
-A linear projection was trained from Small ($d=128$) to Big ($d=512$) using
-MSE with the same tokenizer (direct token IDs 0--96).  Despite matching
-tokenizers, testing on natural-language prompts failed, establishing that
-tokenizer mismatch is not the primary barrier to transfer.
+An MSE projection from Small ($d=128$) to Big ($d=512$) with the same tokenizer
+failed on natural-language prompts: tokenizer mismatch is not the primary barrier.
 
 \paragraph{Embed Patch.}
-Bypassing Phi-2's BPE tokenizer by inserting $W_{\text{emb}}(h_{\text{grokked}})$
-directly as inputs\_embeds achieves cosine similarity $0.82$ with the
-natural embeddings but near-zero task accuracy ($0.01$).  This confirms
-that representational similarity does not imply functional transfer.
+Inserting $W_{\text{emb}}(f)$ as \texttt{inputs\_embeds} reaches cosine $0.82$
+with natural embeddings but task accuracy $0.01$.
 
 \paragraph{Multi-layer injection.}
-Injecting the projected state at 5 layers simultaneously (L2, L8, L14, L20,
-L26) with per-layer projection matrices $W_{\text{layer}}$ degrades accuracy
-below the single-layer L10 baseline ($0.105$ at $\alpha=0.3$).  Per-layer
-$W$ matrices are approximately equal to a single shared $W$, confirming
-that layer-specific alignment does not matter.
+Injecting at L2, L8, L14, L20, L26 simultaneously degrades accuracy ($0.105$ at
+$\al=0.3$); per-layer maps are approximately equal.
 
 \paragraph{Nonlinear adapter.}
-A two-layer MLP ($2560 \rightarrow 2560 \rightarrow 2560$) between $W(h)$
-and the frozen lm\_head achieves the same accuracy as a linear adapter
-($1.0$).  Since two linear layers compose into one linear transformation,
-this confirms the bottleneck is not in the projection's expressivity.
+A $2560\to2560\to2560$ MLP between $W(f)$ and the frozen head reaches the same
+accuracy as a linear adapter ($1.0$).
 
-\section{Single-template Probe on L31}
-\label{app:probe_final}
-
-A logistic regression probe (Linear $2560 \rightarrow 97$) trained on
-Phi-2's L31 activations from a single prompt template
-(\texttt{"\# ({a} + {b}) \% 97 ="}) achieves $0.71$ accuracy---the same
-value as the Phi-2-to-Phi-2 probe in Figure~\ref{fig:cos_probe}---well above
-random ($0.01$) but below the grokked model's $1.0$.
-This confirms that L31 activations are partially linearly separable under the
-standard template, though template sensitivity remains critical:
-generalization to diverse natural language templates is substantially weaker
-(Appendix~\ref{app:failure}).
-
-\section{Cross-model Probe (Bypassing Tokenizer)}
+\section{Cross-model Probe}
 \label{app:crossmodel}
 
-For models with number-splitting BPE (e.g., Qwen2-Math-1.5B, which splits
-87/97 numbers), lm-head-based evaluation is impossible because only 10
-unique token outputs exist for 97 classes.  We bypass this by training a
-logistic regression probe on $W_{\text{CE}}$-injected last-layer hidden
-states.  At $\alpha=1.0$, both Phi-2 L31 and Qwen2-Math-1.5B L27 achieve
-probe accuracy $\geq 0.999$, confirming that the injected Fourier features
-dominate the residual regardless of target model architecture.
+v1--v3 trained a logistic-regression probe on the patched last-layer state
+$(1-\al)h+\al Wf$ of Phi-2 (L31) and Qwen2-Math-1.5B (L27) and reported probe
+accuracy ${\ge}0.999$ at $\al=1$ as evidence that the injected features dominate
+regardless of architecture.  This is trivially satisfied: at $\al=1$ the probe
+reads $Wf$ itself, and any injective $W$, including a random one, gives
+${\ge}0.985$.  At $\al=0.5$ the result is set by $\|Wf\|/\|h\|$, not by
+training: for Qwen (whose map was trained without layernorm and kept a large
+norm, $17.2$ vs.\ $\|h\|=478.5$) the trained map scores $0.947$, its null-space
+part $0.983$ and a random map of equal norm $0.984$; for Phi-2 ($0.32$ vs.\
+$225.6$) the trained map scores $0.713$ against $0.709$ unpatched.  Behaviourally,
+Qwen's greedy next token after the prompt is a space for all 2823 prompts, so a
+patch at the last prompt position cannot set the answer digits; even at full
+replacement the closed form makes the first emitted token correct for only $0.46$
+of prompts \src{cross\_model\_recheck.py}.
 
 \section{Per-seed Data}
 \label{app:seeds}
 
-All five seeds (42--46) produce identical accuracy and perplexity values at
-every $\alpha$ for both operations, following a full retraining pass under the
-corrected (layernorm-inclusive) objective.  An earlier internal draft observed
-an apparent seed-dependent instability (seed~42 diverging from
-seeds~43--46); this was traced to a stale-checkpoint caching bug in the
-training pipeline---seeds~43--46 had not yet been retrained under the
-corrected objective at the time of that observation, not a genuine property
-of the optimization landscape.  Once all five seeds were retrained
-consistently, the sharp-threshold pattern reported in Section~5 held
-identically across all of them, with perplexity collapsing 7--8 orders of
-magnitude at $\alpha = 1.0$ and remaining flat ($< 0.1\%$ shift) at every
-lower $\alpha$.
+The five seeds give the same greedy accuracy to within $0.006$ (std) at every $\al$
+(Table~\ref{tab:alpha_sweep}) although their matrices are nearly orthogonal;
+their head-visible parts agree (Section~\ref{sec:ce}).  Table~\ref{tab:seed_ppl}
+gives last-token WikiText-2 perplexity at $\al=0$ and full replacement
+(v1--v3 coarse protocol, \ntok{}-row weights).
 
 \begin{table}[ht]
   \centering
-  \caption{Per-seed perplexity at $\alpha=0.0$ and $\alpha=1.0$ (mean~$\pm$~std, n=5).}
+  \caption{Per-seed perplexity at $\al=0.0$ and $\al=1.0$.
+  \src{eval\_l31\_perplexity.py}}
   \label{tab:seed_ppl}
   \begin{tabular}{lcccc}
     \toprule
-    Seed & Add PPL ($\alpha=0.0$) & Add PPL ($\alpha=1.0$) & Mult PPL ($\alpha=0.0$) & Mult PPL ($\alpha=1.0$) \\
+    Seed & Add ($\al=0$) & Add ($\al=1$) & Mult ($\al=0$) & Mult ($\al=1$) \\
     \midrule
-    42 & 63.27 & $5.75 \times 10^{9}$ & 63.27 & $5.78 \times 10^{8}$ \\
-    43 & 63.27 & $5.68 \times 10^{9}$ & 63.27 & $5.33 \times 10^{8}$ \\
-    44 & 63.27 & $5.08 \times 10^{9}$ & 63.27 & $6.97 \times 10^{8}$ \\
-    45 & 63.27 & $4.56 \times 10^{9}$ & 63.27 & $6.20 \times 10^{8}$ \\
-    46 & 63.27 & $7.15 \times 10^{9}$ & 63.27 & $6.19 \times 10^{8}$ \\
+    42 & 63.27 & $9.62 \times 10^{9}$ & 63.27 & $5.78 \times 10^{8}$ \\
+    43 & 63.27 & $10.84 \times 10^{9}$ & 63.27 & $5.33 \times 10^{8}$ \\
+    44 & 63.27 & $11.06 \times 10^{9}$ & 63.27 & $6.97 \times 10^{8}$ \\
+    45 & 63.27 & $12.46 \times 10^{9}$ & 63.27 & $6.20 \times 10^{8}$ \\
+    46 & 63.27 & $9.65 \times 10^{9}$ & 63.27 & $6.19 \times 10^{8}$ \\
     \midrule
-    Mean~$\pm$~Std & $63.27 \pm 0.00$ & $5.64 \times 10^{9} \pm 0.87 \times 10^{9}$ & $63.27 \pm 0.00$ & $6.10 \times 10^{8} \pm 0.61 \times 10^{8}$ \\
+    Mean~$\pm$~Std & $63.27$ & $(10.73 \pm 1.17) \times 10^{9}$ & $63.27$ & $(6.10 \pm 0.61) \times 10^{8}$ \\
     \bottomrule
   \end{tabular}
 \end{table}
