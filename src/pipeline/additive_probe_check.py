@@ -12,6 +12,9 @@ random-net controls on add, 0.015-0.025 on mult. This is not a pipeline bug:
   so accuracy = the fraction of such pairs (= majority-class rate).
 * The untrained SmallTransformer features are ~99.8% additive (R^2 from
   one-hot(a) ++ one-hot(b)), so the random-net control behaves the same way.
+* Contrast: grokked activations are only ~65% additive and linearly encode
+  [cos, sin](2πk(a+b)/P) for their key frequencies (R² ~0.94 vs ~0.001 for random
+  net / 0 for one-hot): they carry the interaction term that additive maps lack.
 
 Uses the same split and probe as random_baseline.py (probe = utils.train_probe
 on the 2823 test pairs). Output: artifacts/closed_form/additive_probe_check.md
@@ -62,6 +65,25 @@ def main():
         acc, _, _ = train_probe(F, y)
         r2 = LinearRegression().fit(X, F).score(X, F)
         lines.append(f"| {r} | {acc:.4f} | {r2:.4f} |")
+        print(lines[-1])
+
+    # Contrast: grokked features are not additive and linearly encode cos/sin(w(a+b)),
+    # i.e. the interaction term cos(wa)cos(wb) - sin(wa)sin(wb) that additive maps lack.
+    pa, pb = np.arange(P * P) // P, np.arange(P * P) % P
+    Xall = np.concatenate([np.eye(P)[pa], np.eye(P)[pb]], 1)
+    Rnd = greedy_eval.random_net_features(0)
+    lines += ["", "| features (all P² pairs, add) | R² from one-hot(a)++one-hot(b) | best-5 k: mean R² of [cos,sin](2πk(a+b)/P) from features (linear) |",
+              "|---|---|---|"]
+    for name, F in (("grokked (small_model_activations.npy)", np.load("artifacts/small_model_activations.npy")),
+                    ("random net r0", Rnd), ("one-hot(a)++one-hot(b)", Xall)):
+        r2_add = LinearRegression().fit(Xall, F).score(Xall, F)
+        r2k = []
+        for k in range(1, P // 2 + 1):
+            t = 2 * np.pi * k * ((pa + pb) % P) / P
+            T = np.stack([np.cos(t), np.sin(t)], 1)
+            r2k.append(LinearRegression().fit(F, T).score(F, T))
+        top = np.sort(r2k)[-5:]
+        lines.append(f"| {name} | {r2_add:.4f} | {top.mean():.4f} (k={', '.join(str(int(i) + 1) for i in np.argsort(r2k)[-5:][::-1])}) |")
         print(lines[-1])
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
