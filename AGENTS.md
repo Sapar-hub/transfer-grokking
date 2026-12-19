@@ -54,6 +54,7 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | `crossing_eval.py` | Per-example crossing-α, per-class SD, flip stability on true L31 output (restricted "n" + greedy) | v4 (step 8g) |
 | `cross_model_recheck.py` | Cross-model probe re-check: trained vs visible/null vs closed vs random W, probe + first-token greedy, on cached last-layer acts | v4 (step 8h) |
 | `additive_probe_check.py` | Explains probe/LL = 0.000 of linear/random-net controls on add (co-occurrence argument; random-net features 99.85% additive) | v4 (check) |
+| `controls_probe.py` | Probe column of v4 tab:controls on greedy_eval sp weights (random_baseline outputs are not kept) | v4 (check) |
 
 ### Utilities (`src/`)
 | Script | Purpose |
@@ -66,6 +67,7 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | Script | Purpose |
 |--------|---------|
 | `figures/generate_paper_figures.py` | Generate all 6 paper figure PNGs from `artifacts/final/` |
+| `figures/generate_v4_figures.py` | v4 figures `v4_injection.png`, `v4_pareto.png` from `pareto_eval.py` CSVs (no model runs) |
 
 ### Archive (`archive/` — dead ends, superseded, one-time utilities)
 | Script | Purpose | Superseded By |
