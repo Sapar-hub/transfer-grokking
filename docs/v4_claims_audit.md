@@ -1,7 +1,9 @@
 # v4 claims audit: `paper/main.tex` (v3) → corrected numbers
 
 Branch `fix/v4-erratum`. One row per quantitative or causal claim in `main.tex`.
-Status: **holds** / **number changed** / **claim withdrawn** / *not rechecked* (not affected by the v4 bugs; numbers taken from artifacts as they are).
+Status: **holds** / **number changed** / **claim withdrawn** / **remove** (decided not to recheck) / *not rechecked* (not affected by the v4 bugs; numbers taken from artifacts as they are).
+
+**v4 rule: every number on the page has a source script in this table. No source, no number.**
 
 Notation: restricted = argmax over the 97 rows `"n"` (v1–v3 metric); gen_acc = full-vocabulary argmax gives the correct answer (`"n"` or `" n"`), the v4 primary metric.
 eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baselines differ: add 0.235 (eval200) vs 0.248 gen / 0.257 restricted (test); mult 0.030 vs 0.044.
@@ -35,10 +37,10 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 | 14 | sec:barriers L188–193; fig:mse_vs_ce | MSE: probe 1.0, LL 0.012 | not affected by the bugs | `ce_projection.py` | *not rechecked* |
 | 15 | sec:ce L220–223 | "No layer-normalization layers are included" | **contradicts the code and L259**: `ce_projection.py` trains through `final_layernorm` (that is why the norm collapses) | `ce_projection.py:321` | number changed (description error) |
 | 16 | sec:ce L216 (formula) | CE(LM_num · W h) | missing LN: CE(LM_num · LN(W h)); rows `"n"` in v1–v3, `" n"` in v4 | — | number changed |
-| 17 | sec:ce L239–244 | W_CE "learns states along lm_head's decoding directions"; cos with L10 −0.0005 | 84% (mult 81%) of ‖W_CE‖² lies outside the answer-row space and is inert; the visible part ≈ closed form (CKA 0.91/0.88). Seeds are nearly orthogonal (cos 0.15–0.19) but their visible maps agree. cos L10 not rechecked | `closed_form_probe.py` | claim reframed |
-| 18 | tab:controls L268–274; L279–288 | linear controls (random, one-hot, wide) LL ≈ 0 / 0.015–0.019 | gen_acc α=1 (" n"): one-hot linear 0.000 add / 0.018 mult, random net 0.000 / 0.011. Probe = 0.000 is below chance, suspicious, not rechecked | `greedy_eval.py sp` | holds (LL); probe *not rechecked* |
+| 17 | sec:ce L239–244 | W_CE "learns states along lm_head's decoding directions"; cos with L10 −0.0005 | 84% (mult 81%) of ‖W_CE‖² lies outside the answer-row space and is inert; the visible part ≈ closed form (CKA 0.91/0.88). Seeds are nearly orthogonal (cos 0.15–0.19) but their visible maps agree. cos −0.0005 with L10 and the claim it supports ("not along the Phi-2 residual's natural basis") → **remove** (an L10 recheck is not worth its cost) | `closed_form_probe.py` | claim reframed |
+| 18 | tab:controls L268–274; L279–288 | linear controls (random, one-hot, wide) LL ≈ 0 / 0.015–0.019 | gen_acc α=1 (" n"): one-hot linear 0.000 add / 0.018 mult, random net 0.000 / 0.011. Probe/LL = 0.000 (below chance) is **not a bug**: for (a+b) mod P, (a,c) fixes b, so a held-out pair's answer never co-occurs with a or b in the probe's training pairs; an additive classifier (any linear map of one-hot(a)++one-hot(b); random-net features are 99.85% additive, R²) ranks the true class below every seen class → exactly 0. Mult: co-occurrence only via a=0/b=0 → 0.0248 = that fraction. Drop the probe column or keep it with this explanation | `greedy_eval.py sp`, `additive_probe_check.py` | holds, explained |
 | 19 | L290–299 (nonlinear control) | one-hot MLP LL 0.700 ± 0.027 add / 0.449 ± 0.048 mult | reproduced on "n": 0.715 / 0.442 (1 seed). Correct comparison at equal KL ≤ 1: one-hot MLP **0.62 vs 0.81–0.85** (W_CE/closed) add; **0.33 vs 0.95–0.98** mult | `greedy_eval.py`, `pareto_eval.py` | number changed (replace with matched-KL) |
-| 20 | L296–299 (footnote) | mult MLP: majority label ≈ 1.0, other classes 37–58% | — | — | *not rechecked* |
+| 20 | L296–299 (footnote) | mult MLP: majority label ≈ 1.0, other classes 37–58% | matched-KL comparison (#19) says the same, more robustly | — | **remove** |
 | 21 | sec:l31 L309–310; tab:alpha_sweep | α∈{0,.3,.5,.7,1}: add 0.235/0.250/0.265/0.288/1.0; mult 0.030×4/1.0 | eval200 restricted reproduces exactly from the cache. Under gen_acc on test, raw: add 0.248/—/0.254/—/1.000, mult 0.044/—/0.045/—/0.997. The table needs a dense grid near 1 and/or the scaled column | `closed_form_probe.py`, `greedy_eval.py sp` | number changed (metric + grid) |
 | 22 | sec:l31 L360–361 | ‖W_CE h‖≈0.32 vs ‖h‖≈225.8, ratio 0.0014 | 0.319 / 225.8 | `closed_form_kl.py` | holds |
 | 23 | sec:l31 L373–374 | mult: 0.25 vs ‖h‖≈225.8, ratio ≈0.0011 | 0.254 / **240.1** (mult prompts) → 0.0011 | `closed_form_kl.py` | number changed (‖h‖) |
@@ -52,7 +54,7 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 | 31 | discussion L424–433 ("Why CE works") | CE through lm_head "forces W to discover exactly those directions" | those directions come out in closed form, without training; on add CE adds nothing to the Pareto frontier (closed form is above), on mult +3–5 points | `closed_form_probe.py`, `pareto_eval.py` | claim reframed |
 | 32 | discussion L458–462; app:crossmodel L617–623 | Qwen needs "alternative evaluation"; probe ≥0.999 at α=1 "confirming… regardless of architecture" | probe=1.0 at α=1 for any W (random included); Qwen emits `' '` first in 100% of prompts, so a last-position patch cannot reach the digits; probe at α=0.5: trained 0.947 < random 0.984 | `cross_model_recheck.py` | claim withdrawn |
 | 33 | app:seeds L628–639 | all 5 seeds give identical accuracy/PPL; "<0.1% shift" below α=1 | accuracy: holds on eval200, on test ±0.001–0.003. Explanation: the seeds' W are almost orthogonal, but their visible maps agree (CKA 0.98–0.99). "<0.1%" holds only on the {0,.3,.5,.7} grid; at α=0.995 it is +28% | `closed_form_probe.py`, `ppl_eval.py` | holds + clarification |
-| 34 | sec:multitask L399–401 | mult seed 42: train loss 0.025, val 100% at 5000 epochs | — | `ce_projection.py` logs | *not rechecked* |
+| 34 | sec:multitask L399–401 | mult seed 42: train loss 0.025, val 100% at 5000 epochs | a training log proves nothing | — | **remove** |
 | 35 | app:failure (SVCCA, Clean, Embed, multi-layer, adapter) | archived experiments | not affected by the v4 bugs | `archive/` | *not rechecked* |
 
 ## What gets rewritten from scratch and what gets point fixes
@@ -64,7 +66,7 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 - tab:alpha_sweep + fig:alpha_add/mult/cross_task → gen_acc, dense grid, scaled column (#21);
 - limitations (#26–27, #7);
 - app:crossmodel (#32);
-- the new erratum section (6 items).
+- the new erratum section (10 items, below).
 
 **Point fixes:**
 - #9–11, #15–16 (description of W_CE training);
@@ -73,11 +75,18 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 - #28–29 (tab:l10_sweep from current artifacts);
 - #33 (seeds).
 
-**Unchanged:** #3–5, #13, #14, #22, #30, #35.
+**Unchanged:** #3–5, #13, #14, #18, #22, #30, #35.
 
-**Not rechecked, but cited:**
-- probe of the linear controls (0.000, below chance);
-- the per-class footnote for the MLP;
-- training logs for mult.
+**Remove:** #20, #34, cos −0.0005 in #17.
 
-Before v4 we need to decide: recheck them or remove them from the text.
+## Erratum: 10 items
+1. Answer tokens: scored on `"n"` rows, Phi-2 emits `" n"`.
+2. Layer 31 skipped in the PPL fine grid (`margin_analysis.py`): 99.8 → 80.8 at α=0.995.
+3. `margin_analysis.py` used add weights for mult; W_ce_scaled/PCA controls have no generating script.
+4. Norm ratio 0.7% → 0.14% (was divided by ‖h_L10‖).
+5. Cross-model probe is trivial (random W matches trained); Qwen emits `' '` first; transfer shown only on Phi-2.
+6. "No layer-normalization layers are included" — W_CE is trained through `final_layernorm` (#15–16).
+7. tab:l10_sweep stale: mult column from the "+"-prompt era; add CE vs MSE order flips (0.305 vs 0.300); "within noise" conclusion holds (#28–29).
+8. tab:seed_ppl: add PPL at α=1 ≈ 1.07e10, not 5.64e9 (#25).
+9. Norm "100–200× smaller" → ~700× add / ~950× mult; mult ‖h‖ = 240.1, not 225.8 (#23–24).
+10. "LM quality unaffected at α<1" / "no effect at α≤0.7": artifact of norm and the coarse grid (#2, #8).
