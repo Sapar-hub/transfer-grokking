@@ -98,6 +98,7 @@ def main():
             "mean": float(v.mean()), "median": float(np.median(v)),
             "p5": float(np.percentile(v, 5)), "p95": float(np.percentile(v, 95)),
             "flipped_stable": float(stable[flipped].mean()) if flipped.any() else float("nan"),
+            "flip_in_095_1": float(((cross[flipped] >= 0.95) & (cross[flipped] <= 1.0)).mean()),
             "within_class_sd_median": float(np.median(pc_std)),
             "final_acc": float(C[-1].mean()),
         }, cross
@@ -126,13 +127,13 @@ def main():
         return f"{v.mean():.3f}" if len(v) == 1 else f"{v.mean():.3f}±{v.std():.3f}"
     L = [f"# Crossing-α, corrected (true L31 output, lm_head bias, op={OP}, test n={len(H)})\n",
          "Grid as v3 (74 α values, step 0.005 above 0.8). restricted_n = 5 seeds; greedy = seed 42.\n",
-         "| W rows | metric | baseline correct | unreachable | mean α× | median | P5 | P95 | flipped & stays correct | within-class SD (median) | acc α=1 |",
-         "|---|---|---|---|---|---|---|---|---|---|---|"]
+         "| W rows | metric | baseline correct | unreachable | mean α× | median | P5 | P95 | flipped & stays correct | flips in α∈[0.95,1] | within-class SD (median) | acc α=1 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for rws in ("n", "sp"):
         for metric in ("restricted_n", "greedy"):
             L.append(f"| {'\"n\" (v1–v3)' if rws == 'n' else '\" n\"'} | {metric} | " +
                      " | ".join(agg(rws, metric, k) for k in ["baseline_correct", "unreachable", "mean", "median",
-                                                              "p5", "p95", "flipped_stable",
+                                                              "p5", "p95", "flipped_stable", "flip_in_095_1",
                                                               "within_class_sd_median", "final_acc"]) + " |")
     text = "\n".join(L) + "\n"
     with open(f"{OUT_DIR}/crossing_summary{SUFFIX}.md", "w") as fh:
