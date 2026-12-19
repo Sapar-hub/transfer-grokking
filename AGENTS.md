@@ -52,6 +52,7 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | `pareto_eval.py` | Greedy accuracy vs full-vocab KL curves (injection ratio sweep) for W_CE / closed / one-hot MLP | v4 (step 8e) |
 | `ppl_eval.py` | Last-token WikiText-2 PPL with correct L31 output + legacy reproduction | v4 (step 8f) |
 | `crossing_eval.py` | Per-example crossing-α, per-class SD, flip stability on true L31 output (restricted "n" + greedy) | v4 (step 8g) |
+| `cross_model_recheck.py` | Cross-model probe re-check: trained vs visible/null vs closed vs random W, probe + first-token greedy, on cached last-layer acts | v4 (step 8h) |
 
 ### Utilities (`src/`)
 | Script | Purpose |
@@ -239,7 +240,7 @@ Scripts skip computation if a cache file exists. All paths relative to repo root
 12. **L31 injection accuracy.**
 13. **Perplexity at operating α (corrected by fine grid).**
 14. **Cross-model comparison with Qwen2-Math invalidated by tokenizer mismatch.**
-15. **Cross-model probe (bypasses tokenizer): probe on W_CE-injected L_last converges for all models.**
+15. **Cross-model probe (bypasses tokenizer): probe on W_CE-injected L_last converges for all models.** **v4: not supported** — probe reads the state right after the last-layer patch; random W of equal norm matches trained W_CE (Qwen α=0.5: 0.984 vs 0.947); Phi-2 0.9996 not reproducible with current layernorm-trained W (0.713). See `cross_model_recheck.py`.
 16. **Control experiments: all linear controls FAIL** under the layernorm-inclusive CE objective.
 17. **Multiplication baseline bug (historical).**
 18. **Multiplication label imbalance confound (CRITICAL for control interpretation).**
