@@ -63,7 +63,7 @@
   on multiplication; a one-hot MLP control with the same objective stays far
   below ($0.62$ vs.\ $0.81$--$0.85$ and $0.33$ vs.\ $0.95$--$0.98$ at
   KL~$\le 1$).  Transfer is demonstrated for Phi-2 only.
-  This version corrects ten errors in v1--v3 (Section~\ref{sec:erratum}),
+  This version corrects eleven errors in v1--v3 (Section~\ref{sec:erratum}),
   including the answer-token convention, a skipped layer in the perplexity
   evaluation, and a cross-model probe that any random map passes.
 \end{abstract}
@@ -176,7 +176,7 @@ partially separable for the arithmetic task (probe $0.709$,
 \paragraph{MSE targets the wrong thing.}
 Training $W$ to minimize MSE to Phi-2's L10 states gives an output that is
 perfectly probeable ($1.0$) but decodes to near-random logits through the
-frozen unembedding ($0.012$; Figure~\ref{fig:mse_vs_ce}).  MSE weighs all 2560
+frozen unembedding (Table~\ref{tab:mse_vs_ce}).  MSE weighs all 2560
 dimensions equally, while decoding depends only on the directions spanned by
 the answer rows.  Cross-entropy through the frozen
 $\texttt{final\_layernorm}\rightarrow\texttt{lm\_head}$ fixes this (logit-lens
@@ -188,14 +188,26 @@ Injected at L10, neither map moves accuracy beyond noise around the unpatched
 baseline (Appendix~\ref{app:l10}).  At L31 nothing but the final layernorm and
 unembedding follows the injection, so the effect of $W$ is exactly computable.
 
-\begin{figure}[ht]
+\begin{table}[ht]
   \centering
-  \includegraphics[width=0.48\textwidth]{../artifacts/final/paper_figures/figure_b_mse_vs_ce.png}
-  \caption{\textbf{MSE vs.\ CE projection} (v1--v3, restricted metric, 200
-  evaluation pairs).  CE reaches logit-lens accuracy $1.0$; MSE $0.012$.  Both are
-  perfectly probeable.  Dashed line: unpatched Phi-2 ($0.235$ on these 200 pairs).}
-  \label{fig:mse_vs_ce}
-\end{figure}
+  \caption{MSE- vs.\ CE-trained bridge at full replacement ($\al=1$), 2823
+  held-out pairs, mean over 5 seeds (std $\le 0.001$).  Probe: logistic
+  regression on $Wf$.  Restricted: argmax over the 97 \ntok{} rows (v1--v3
+  logit lens).  Greedy: full-vocabulary argmax.  \src{mse\_vs\_ce\_check.py}}
+  \label{tab:mse_vs_ce}
+  \small
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{3}{c}{Addition} & \multicolumn{3}{c}{Multiplication} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    $W$ & probe & restricted & greedy & probe & restricted & greedy \\
+    \midrule
+    $W_{\text{MSE}}$ (to L10 states) & 1.000 & 0.008 & 0.000 & 1.000 & 0.018 & 0.006 \\
+    $\Wce$, \ntok{} rows (v1--v3)    & 1.000 & 1.000 & 1.000 & 1.000 & 1.000 & 1.000 \\
+    $\Wce$, \sptok{} rows (v4)       & 1.000 & 1.000 & 1.000 & 1.000 & 0.999 & 0.997 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \section{The Trained Bridge Has a Closed Form}
 \label{sec:ce}
@@ -456,10 +468,21 @@ $W$ that survives the remaining computation; we do not address that case.
 \section{Erratum to v1--v3}
 \label{sec:erratum}
 
-Table~\ref{tab:erratum} lists the corrections.  Items 1, 5 and 10 change
-conclusions; the others change numbers or descriptions.  The direction of the earlier results
-(CE through the frozen head reaches logit-lens $1.0$; L31 injection reaches
-accuracy $1.0$ at full replacement; the threshold is a norm effect) stands.
+This version corrects eleven issues in v1--v3, listed in
+Table~\ref{tab:erratum} with the original claim, the corrected value, and the
+script that produces it.  Three of them change conclusions: (1) answer
+accuracy was computed over unprefixed number tokens that Phi-2 almost never
+emits after the prompt, inflating accuracy at $\al=0.995$ from a true
+$0.84$/$0.61$ (add/mult) to $0.98$; (5) the cross-model probe is satisfied by
+any injective map, including a random one, and is no longer presented as
+evidence of transfer; (10) the flat response for $\al\le0.7$ and the
+``unaffected perplexity'' claim were artifacts of the collapsed injection norm
+and a 5-point grid---rescaled, $\al=0.2$ reaches $0.955$/$0.988$.  The
+remaining items change numbers or descriptions but not conclusions.
+Independently of the corrections, v4 shows that the trained projection is
+equivalent to a closed-form map (Section~\ref{sec:ce}): CE training
+contributes nothing on addition and 3--5 points on multiplication at matched
+KL.  All numbers in this version are produced by scripts in the repository.
 
 \begin{table}[ht]
   \centering
@@ -480,6 +503,7 @@ accuracy $1.0$ at full replacement; the threshold is a norm effect) stands.
     8 & Addition PPL at $\al=1$: $5.64\times10^9$. & $(1.07\pm0.12)\times10^{10}$. & \texttt{eval\_l31\_perplexity} \\
     9 & Norm ``100--200$\times$ smaller''; mult $\|h\|=225.8$. & ${\approx}700\times$ (add), ${\approx}950\times$ (mult); mult $\|h_{31}\|=240.1$. & \texttt{closed\_form\_kl} \\
     10 & Accuracy and perplexity unaffected for $\al\le0.7$; ``bottleneck resolved''. & Artifact of the collapsed norm and a 5-point grid. Rescaled, $\al=0.2$ gives $0.955$/$0.988$ at KL $2.05$/$1.22$. & \texttt{greedy\_eval} \\
+    11 & MSE logit lens $0.012$ (figure with hardcoded values). & $0.008$ (add), $0.018$ (mult); greedy $0.000$/$0.006$. Figure replaced by Table~\ref{tab:mse_vs_ce}. & \texttt{mse\_vs\_ce\_check} \\
     \bottomrule
   \end{tabularx}
 \end{table}

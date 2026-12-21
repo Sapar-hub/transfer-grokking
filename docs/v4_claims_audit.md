@@ -79,7 +79,7 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 
 **Remove:** #20, #34, cos −0.0005 in #17.
 
-## Erratum: 10 items
+## Erratum: 11 items
 1. Answer tokens: scored on `"n"` rows, Phi-2 emits `" n"`.
 2. Layer 31 skipped in the PPL fine grid (`margin_analysis.py`): 99.8 → 80.8 at α=0.995.
 3. `margin_analysis.py` used add weights for mult; W_ce_scaled/PCA controls have no generating script.
@@ -90,3 +90,6 @@ eval200 = 200 pairs (seed 42) from `l31_patch.py`; test = 2823 pairs. The baseli
 8. tab:seed_ppl: add PPL at α=1 ≈ 1.07e10, not 5.64e9 (#25).
 9. Norm "100–200× smaller" → ~700× add / ~950× mult; mult ‖h‖ = 240.1, not 225.8 (#23–24).
 10. "LM quality unaffected at α<1" / "no effect at α≤0.7": artifact of norm and the coarse grid (#2, #8).
+11. MSE logit lens 0.012 (hardcoded in `figures/generate_paper_figures.py` figure_b) → 0.008 add / 0.018 mult restricted, 0.000 / 0.006 greedy (`mse_vs_ce_check.py`); figure_b replaced by tab:mse_vs_ce.
+
+Decisions (v4 review): title kept; erratum = table + intro paragraph (items 1, 5, 10 change conclusions; closed form is a new result, not an erratum item); figure_b removed.

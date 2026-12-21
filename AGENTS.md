@@ -42,7 +42,7 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | `l31_patch.py` | Patch W_CE/W_MSE at Phi-2 L31 — alpha sweep vs L10 | core (step 3) |
 | `eval_l31_perplexity.py` | Perplexity degradation of L31 patch on WikiText-2 | core (step 4) |
 | `cross_model_probe.py` | Cross-model probe: probe on W_CE-injected hidden states (bypasses BPE) | core (step 5) |
-| `random_baseline.py` | Control: one-hot + random untrained network, L31 α-sweep | core (step 6) |
+| `random_baseline.py` | Control: one-hot + random untrained network, L31 α-sweep (v4 paper numbers come from `greedy_eval.py` / `controls_probe.py`) | core (step 6) |
 | `self_projection.py` | Control: train W_self from Phi-2's own L31 acts | control |
 | `margin_analysis.py` | Multi-seed crossing-α + per-class + perplexity fine grid (v3.0.0 correction) | correction (step 7) |
 | `cache_residuals.py` | Cache Phi-2 L31 residual (last pos) for all P² prompts + head weights | v4 (step 8a) |
@@ -54,7 +54,8 @@ Every script is standalone (`if __name__ == "__main__": main()`). All scripts ru
 | `crossing_eval.py` | Per-example crossing-α, per-class SD, flip stability on true L31 output (restricted "n" + greedy) | v4 (step 8g) |
 | `cross_model_recheck.py` | Cross-model probe re-check: trained vs visible/null vs closed vs random W, probe + first-token greedy, on cached last-layer acts | v4 (step 8h) |
 | `additive_probe_check.py` | Explains probe/LL = 0.000 of linear/random-net controls on add (co-occurrence argument; random-net features 99.85% additive) | v4 (check) |
-| `controls_probe.py` | Probe column of v4 tab:controls on greedy_eval sp weights (random_baseline outputs are not kept) | v4 (check) |
+| `controls_probe.py` | Probe column of v4 tab:controls on greedy_eval sp weights. **Source for tab:controls probe values** (`random_baseline.py` outputs are not kept in the repo; its v3 numbers have no artifact) | v4 (check) |
+| `mse_vs_ce_check.py` | MSE vs CE bridge at α=1 (probe / restricted / greedy), 5 seeds; replaces v3 figure_b (hardcoded 0.0117) | v4 (check) |
 
 ### Utilities (`src/`)
 | Script | Purpose |
