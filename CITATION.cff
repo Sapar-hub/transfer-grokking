@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "If you use this software in your research, please cite it as below."
-title: "Transfer Grokking: Linear Projection of Fourier Representations Across Model Residual Streams"
+title: "A Closed-Form Bridge from a Grokked Transformer to an LLM's Last Layer"
 authors:
   - family-names: Saparmyradov
     given-names: Saparmyrat
     orcid: "https://orcid.org/0009-0001-2717-732X"
     affiliation: "RTU MIREA"
-version: 2.0.0
-date-released: 2026-07-14
+version: 4.0.0
+date-released: 2026-12-22
 license: MIT
 repository-code: "https://github.com/Sapar-hub/transfer-grokking"
 type: software
@@ -25,4 +25,5 @@ keywords:
   - residual stream
   - modular arithmetic
   - Phi-2
-  - representation transfer
+  - logit lens
+  - closed-form projection

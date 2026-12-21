@@ -1,12 +1,18 @@
-# Transfer Grokking — Geometry Transfer Experiments
+# A Closed-Form Bridge from a Grokked Transformer to an LLM's Last Layer
 
 [![Code DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21142333.svg)](https://doi.org/10.5281/zenodo.21142333)
 [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21100971.svg)](https://doi.org/10.5281/zenodo.21100971)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0001--2717--732X-a6ce39?logo=orcid&logoColor=white)](https://orcid.org/0009-0001-2717-732X)
 
-**Core question:** Can a grokked transformer's modular arithmetic circuit (discrete Fourier features) be transferred to an LLM's residual stream?
+**Question:** What does a linear map from a grokked transformer's final hidden state (modular arithmetic, P=97) into Phi-2's last-layer residual stream have to learn?
 
-**Headline result:** Yes — training a linear projection via cross-entropy through the frozen lm_head, then injecting at the last layer (L31 for Phi-2) at full strength (α=1.0), achieves perfect task accuracy. The transition from baseline to perfect accuracy is a sharp threshold compressed into Δα ≈ 0.05 (a steep but continuous S-curve — the "discontinuous override" of v2.0.0 was a coarse-grid artifact). Full details in [`docs/FINDINGS.md`](docs/FINDINGS.md). Phase-by-phase narrative of the 9 dead ends that preceded this result is also there.
+**v4.0.0 result** (paper: [`paper/main.pdf`](paper/main.pdf)):
+- A **closed-form map** W_closed = pinv(answer-token unembedding rows) · (grokked model's unembedding) reproduces the CE-trained map without training; 84% of the trained map's energy is inert.
+- The sharp accuracy threshold near α→1 is set by the **injected norm** (‖W_CE f‖/‖h‖ ≈ 0.14%, layernorm scale invariance). Rescaled: greedy accuracy 0.955 (add) / 0.988 (mult) at full-vocab KL 2.05 / 1.22.
+- At matched KL ≤ 1 the grokked features beat a one-hot MLP control (0.81–0.85 vs 0.62 add, 0.95–0.98 vs 0.33 mult).
+- Demonstrated on **Phi-2 only**.
+
+v4 corrects eleven errors in v1–v3 (answer-token convention, a skipped layer in the perplexity evaluation, a cross-model probe that any random map passes, …): see the Erratum section of the paper and [`docs/v4_claims_audit.md`](docs/v4_claims_audit.md) (every number → source script). Historical narrative in [`docs/FINDINGS.md`](docs/FINDINGS.md).
 
 ## Quick start: use our pre-trained result
 
@@ -97,16 +103,17 @@ git lfs pull
 
 ## Known limitations
 
-- The L31 injection is a **sharp threshold**: α<1.0 provides near-zero task accuracy at coarse resolution (the transition is a steep S-curve compressed into Δα≈0.05, previously mischaracterized as a "hard override"). The norm-mismatch mechanism is understood (see Finding #12 in `docs/FINDINGS.md`) but a practical fix is future work.
-- Cross-model comparison via lm_head is impossible for models whose tokenizers split multi-digit numbers (Qwen2-Math, most BPE models). The `cross_model_probe.py` script bypasses this with a probe on injected hidden states instead.
+- Transfer is shown for Phi-2 only; the cross-model probe (`cross_model_probe.py`) is passed by any injective map, including random, and is not evidence of transfer (see `cross_model_recheck.py`).
+- v1–v3 accuracy numbers used unprefixed answer tokens ("n"); Phi-2 emits " n" after " =". v4 reports greedy full-vocabulary accuracy (`greedy_eval.py`).
+- Cross-model comparison via lm_head is impossible for models whose tokenizers split multi-digit numbers (Qwen2-Math, most BPE models).
 
 ## Citation
 
 ```bibtex
 @software{saparmyradov2026transfergrokking,
   author = {Saparmyradov, Saparmyrat},
-  title = {{Transfer Grokking}: {Linear} Projection of {Fourier} Representations
-           Across Model Residual Streams},
+  title = {A Closed-Form Bridge from a Grokked Transformer to an {LLM}'s Last Layer},
+  version = {4.0.0},
   year = {2026},
   publisher = {Zenodo},
   doi = {10.5281/zenodo.21142333},

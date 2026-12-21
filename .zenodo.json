@@ -1,6 +1,6 @@
 {
-  "title": "Transfer Grokking: Linear Projection of Fourier Representations Across Model Residual Streams",
-  "description": "Code and experiments for the Transfer Grokking project: investigating whether grokked transformers learn scale-invariant geometric representations of modular arithmetic that can be linearly transferred between models of different sizes and architectures.",
+  "title": "A Closed-Form Bridge from a Grokked Transformer to an LLM's Last Layer",
+  "description": "Code, artifacts and paper for v4.0.0: a linear map from the final hidden state of a small transformer grokked on (a o b) mod 97 into Phi-2's last-layer residual stream. A closed-form map (pseudo-inverse of the answer-token unembedding rows composed with the grokked model's unembedding) reproduces the CE-trained map; the accuracy threshold near alpha=1 is set by the injected norm (layernorm scale invariance); controls are compared at matched full-vocabulary KL. Demonstrated on Phi-2 only. v4 corrects eleven errors in v1-v3 (see the Erratum section of paper/main.pdf and docs/v4_claims_audit.md).",
   "creators": [
     {
       "name": "Saparmyradov, Saparmyrat",
@@ -15,7 +15,8 @@
     "residual stream",
     "modular arithmetic",
     "Phi-2",
-    "representation transfer"
+    "logit lens",
+    "closed-form projection"
   ],
   "license": "MIT",
   "upload_type": "software",
@@ -24,5 +25,6 @@
     {
       "identifier": "zenodo"
     }
-  ]
+  ],
+  "version": "4.0.0"
 }
