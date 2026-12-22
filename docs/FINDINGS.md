@@ -425,3 +425,43 @@ Findings #10, #12, and #13 above are corrected from their v2.0.0 versions. The o
 - **Perplexity transition is continuous,** not a discrete jump. PPL rises from ~80.7 (flat through α=0.95) to 99.8 at α=0.995 before the catastrophic collapse to ~10¹⁰ at α=1.0 — a 25% continuous degradation preceding the final collapse, not a clean override.
 - **The mechanism (norm mismatch from layernorm-inclusive training) is unchanged.** The correction is only to the measurement: the transition is steep but continuous, sampled at inadequate resolution in v2.0.0.
 - All other findings (1–11, 14–19) are unaffected. See `CHANGELOG.md` for the full version history.
+
+---
+
+## Mid-layer injection (negative result, 2026-12-23)
+
+Finding 21. Question: does injecting before the last layer cost less, and does Phi-2 then *use* the injected answer? Tables are in `artifacts/mid_layer/`; layer L means the output of `model.model.layers[L]`.
+
+**Where the answer appears** (`logit_lens.py`, `logit_lens.csv`, n=256). On plain sums Phi-2 solves itself, the correct answer is the top token on 0.13 / 0.43 / 0.93 of prompts after L25 / L26 / L27.
+
+**Bridge** (`mid_layer_bridge.py`, `bridge_summary.md`, n=192, SE up to ~0.03). h_L + t·M_L·softmax(z_SLM), where M_L holds class means from plain sums and differences Phi-2 answers correctly; no training. Best greedy accuracy at KL ≤ 2:
+
+| Layer | add | mult |
+|---|---|---|
+| unpatched | 0.240 | 0.057 |
+| 20 | 0.245 | 0.062 |
+| 23 | 0.533 | 0.492 |
+| 25 | 0.964 | 0.964 |
+| 27 | 0.990 | 0.987 |
+| 29 | 0.981 | 0.993 |
+| 31 | 0.971 | 0.991 |
+| 31, pinv(lm_head) | 0.955 | 0.984 |
+
+The bridge starts working at about the depth where the answer becomes decodable. There is no clear Pareto gain over L31.
+
+**Injected value is emitted, not used** (`mid_layer_composition.py same`, n=64). With c' injected at the last "=" of `(a + b) % 97 + 1 =`, L25–L29 output c' on 0.69–1.00 of prompts and c'+1 on at most 0.02; unpatched, Phi-2 scores 0.95 on plain `a + b + 1 =`. The class means were collected where the next token is c, so the bridge encodes "next token = c'", not "intermediate value = c'". This test alone therefore does not show that composition is impossible.
+
+**The answer is recomputed from the operands** (`cross`, n=32; `route`, n=24). In few-shot `# a + b = y\n# y =` Phi-2 gives the sum on 0.97–1.00 of prompts without it ever being written in the last block. Replacing its states by its own states from a prompt with another sum:
+
+| Donor states on | L5 | L10 | L15 | L20 |
+|---|---|---|---|---|
+| all positions between the operands and the final "=" | own sum 1.00 | own sum 1.00 | own sum 1.00 | own sum 1.00 |
+| operands (a, +, b) | donor sum 1.00 | donor sum 1.00 | donor sum 1.00 | donor sum 0.17 |
+
+On "=" alone the donor state also has no effect at L23–L29. Swapping only b breaks the answer without producing the donor's sum, so b does not hold a finished sum either. In this format there is no position between the operands and the read-out where an intermediate result could be written and used.
+
+**Limits.** The routing result covers one few-shot format, plain sums, and one model. The `add1` format is weak evidence (0.34 correct unpatched). CE training through layers L..31 and WikiText PPL at mid layers were not done.
+
+**Draft for a possible v4.1 section:**
+
+> A class-mean bridge reaches 0.96–0.99 greedy accuracy (KL ≤ 2) from layer 25, about where the logit lens shows the answer becoming decodable, with no clear Pareto gain over the last layer. The injected state acts only as a next-token override. When the answer is needed at a later position, replacing Phi-2's own states at every position between the operands and the read-out with states from another prompt does not change the output (layers 5–20), whereas replacing the operand states at layers 5–15 moves it to the donor's sum on all prompts: the model recomputes the answer from the operand tokens. In the format tested, we find no intermediate-result position to write into.

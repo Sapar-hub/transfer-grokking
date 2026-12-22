@@ -18,6 +18,10 @@ artifacts/**/*.pkl
 # Exception: paper figures (small, hand-picked outputs for the paper)
 !artifacts/final/paper_figures/*.png
 
+# Exception: small result tables behind finding 21 (class_means.pt stays untracked)
+!artifacts/mid_layer/*.csv
+!artifacts/mid_layer/*.md
+
 # LaTeX build artifacts
 paper/*.aux
 paper/*.bbl
