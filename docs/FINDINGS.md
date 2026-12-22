@@ -472,6 +472,15 @@ On "=" alone the donor state also has no effect at L23–L29. Swapping only b br
 
 At L20 swapping either the operands or the final "=" alone breaks the answer (own sum 0.04 in both cases), so both are needed there. In this format the information goes from the operands directly to the token that emits the answer; no position in between was found where an intermediate result could be written and used. This also fits the bridge results (in a different prompt format): writing to the last "=" starts to work around L23–L25, just after the transfer.
 
+**Related work** (titles and authors checked on arXiv; not yet in `paper/refs.bib`). The routing agrees with a known mechanism rather than being a new one:
+
+- Stolfo, Belinkov, Sachan (2023), "A Mechanistic Interpretation of Arithmetic Reasoning in Language Models using Causal Mediation Analysis", arXiv:2305.15054. Attention carries operand information to the final token, where MLPs produce the result.
+- Geva, Bastings, Filippova, Globerson (2023), "Dissecting Recall of Factual Associations in Auto-Regressive Language Models", arXiv:2304.14767. Attributes of a subject are extracted to the last position, typically by attention heads.
+
+We swapped whole residual states and did not separate attention from MLPs, so this is consistent with their account, not a replication of it. What it adds here is a reason why the mid-layer bridge acts only as a next-token override: the position it writes to is the one that emits the answer.
+
+**What does not follow.** These tests do not show that composition requires a written-out intermediate result (chain of thought). Phi-2 answers plain `a + b + 1 =` on 0.95 of prompts with no intermediate sum in the text. They show only that a value injected by this bridge is not used further.
+
 **Limits.** The routing result covers one few-shot format, plain sums, and one model. The `add1` format is weak evidence (0.34 correct unpatched). CE training through layers L..31 and WikiText PPL at mid layers were not done.
 
 **Draft for a possible v4.1 section:**
