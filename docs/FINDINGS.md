@@ -451,17 +451,29 @@ The bridge starts working at about the depth where the answer becomes decodable.
 
 **Injected value is emitted, not used** (`mid_layer_composition.py same`, n=64). With c' injected at the last "=" of `(a + b) % 97 + 1 =`, L25–L29 output c' on 0.69–1.00 of prompts and c'+1 on at most 0.02; unpatched, Phi-2 scores 0.95 on plain `a + b + 1 =`. The class means were collected where the next token is c, so the bridge encodes "next token = c'", not "intermediate value = c'". This test alone therefore does not show that composition is impossible.
 
-**The answer is recomputed from the operands** (`cross`, n=32; `route`, n=24). In few-shot `# a + b = y\n# y =` Phi-2 gives the sum on 0.97–1.00 of prompts without it ever being written in the last block. Replacing its states by its own states from a prompt with another sum:
+**The answer is recomputed from the operands** (`cross`, n=32; `route` and `route_late`, n=24). In few-shot `# a + b = y\n# y =` Phi-2 gives the sum on 0.97–1.00 of prompts without it ever being written in the last block. Replacing its states by its own states from a prompt with another sum:
 
 | Donor states on | L5 | L10 | L15 | L20 |
 |---|---|---|---|---|
 | all positions between the operands and the final "=" | own sum 1.00 | own sum 1.00 | own sum 1.00 | own sum 1.00 |
 | operands (a, +, b) | donor sum 1.00 | donor sum 1.00 | donor sum 1.00 | donor sum 0.17 |
 
-On "=" alone the donor state also has no effect at L23–L29. Swapping only b breaks the answer without producing the donor's sum, so b does not hold a finished sum either. In this format there is no position between the operands and the read-out where an intermediate result could be written and used.
+On "=" alone the donor state also has no effect at L23–L29. Swapping only b breaks the answer without producing the donor's sum, so b does not hold a finished sum either.
+
+**By L22 the information has moved to the read-out position itself** (`composition_route_late.csv`). The 0.17 at L20 is not redundancy with the positions in between: swapping those together with the operands barely helps (0.21). The other share is already on the final "=". Fraction of prompts that output the donor's sum:
+
+| Donor states on | L15 | L18 | L20 | L22 | L24 |
+|---|---|---|---|---|---|
+| operands | 1.00 | 0.83 | 0.17 | 0.00 | 0.00 |
+| between | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| operands + between | 1.00 | 0.92 | 0.21 | 0.00 | 0.00 |
+| final "=" | 0.00 | 0.00 | 0.00 | 0.79 | 1.00 |
+| operands + final "=" | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+
+At L20 swapping either the operands or the final "=" alone breaks the answer (own sum 0.04 in both cases), so both are needed there. In this format the information goes from the operands directly to the token that emits the answer; no position in between was found where an intermediate result could be written and used. This also fits the bridge results (in a different prompt format): writing to the last "=" starts to work around L23–L25, just after the transfer.
 
 **Limits.** The routing result covers one few-shot format, plain sums, and one model. The `add1` format is weak evidence (0.34 correct unpatched). CE training through layers L..31 and WikiText PPL at mid layers were not done.
 
 **Draft for a possible v4.1 section:**
 
-> A class-mean bridge reaches 0.96–0.99 greedy accuracy (KL ≤ 2) from layer 25, about where the logit lens shows the answer becoming decodable, with no clear Pareto gain over the last layer. The injected state acts only as a next-token override. When the answer is needed at a later position, replacing Phi-2's own states at every position between the operands and the read-out with states from another prompt does not change the output (layers 5–20), whereas replacing the operand states at layers 5–15 moves it to the donor's sum on all prompts: the model recomputes the answer from the operand tokens. In the format tested, we find no intermediate-result position to write into.
+> A class-mean bridge reaches 0.96–0.99 greedy accuracy (KL ≤ 2) from layer 25, about where the logit lens shows the answer becoming decodable, with no clear Pareto gain over the last layer. The injected state acts only as a next-token override. When the answer is needed at a later position, replacing Phi-2's own states at every position between the operands and the read-out with states from another prompt does not change the output (layers 5–24), whereas replacing the operand states at layers 5–15 moves it to the donor's sum on all prompts: the model recomputes the answer from the operand tokens. Between layers 18 and 22 this information moves directly to the read-out token, and replacing the operand and read-out states together yields the donor's sum on all prompts at every layer from 15 to 24. In the format tested, we find no intermediate-result position to write into.

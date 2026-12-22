@@ -16,8 +16,10 @@ Composition -> c'+1; logit fusion -> c'; c'-1 controls for numeric neighbourhood
   route   where does the later "=" of the copy format get the answer from? Donor states are put
           on each position of the last block "a + b = y\\n# y =" in turn, on the operands
           (a + b) jointly, and on everything between them and the final "=" jointly.
+  route_late  same at L15-L24 for groups: operands, between, both together, the final "="
+          alone, and operands + final "=" (tests redundancy vs. the read-out having already read).
 
-Usage: python src/pipeline/mid_layer_composition.py same|cross|route [N]   (~1 min each)
+Usage: python src/pipeline/mid_layer_composition.py same|cross|route|route_late [N]   (~1 min each)
 Needs artifacts/mid_layer/class_means.pt from mid_layer_bridge.py.
 """
 import sys, os
@@ -41,6 +43,7 @@ CROSS = {   # name: (few-shot prefix, text after the expression)
 }
 DONOR_LAYERS = [10, 15, 20, 23, 25, 27, 29]
 ROUTE_LAYERS = [5, 10, 15, 20]
+LATE_LAYERS = [15, 18, 20, 22, 24]
 
 
 def capture(phi, prompts, patch_pos_from_end, layers=LAYERS, on_eq=True):
@@ -139,38 +142,43 @@ def run_cross(phi, mu, n):
     return rows
 
 
-def run_route(phi, mu, n):
+def run_route(phi, mu, n, late=False):
+    layers = LATE_LAYERS if late else ROUTE_LAYERS
     a, b = pairs(); keep = (a + b < P - 1) & (a + b > 0)
     a, b = a[keep][:n], b[keep][:n]
     s = torch.from_numpy(a + b); donor = torch.arange(n).roll(1); m = s[donor] != s
     pre, suf = CROSS["copy"]
     names = ["a", "+", "b"] + [phi.tok.decode([t]).strip(" ").replace("\n", "\\n") for t in phi.tok.encode(suf)]
     k = len(names)
-    got, lo0, kv, pos = capture(phi, [f"{pre}{i} + {j}{suf}" for i, j in zip(a, b)], k, ROUTE_LAYERS, on_eq=False)
-    assert (tail(phi, got[5], 5, kv, pos) - lo0).abs().max() < 1e-2, "tail mismatch"
+    got, lo0, kv, pos = capture(phi, [f"{pre}{i} + {j}{suf}" for i, j in zip(a, b)], k, layers, on_eq=False)
+    assert (tail(phi, got[layers[0]], layers[0], kv, pos) - lo0).abs().max() < 1e-2, "tail mismatch"
     print(f"route: unpatched out=s {hit(phi, lo0[m], s[m]):.3f}; n={int(m.sum())}; positions {names}")
     sets = {f"{i}:{names[i]}": [i] for i in range(k - 1) if i != 1}
     sets.update({"operands": [0, 1, 2], "between": list(range(3, k - 1))})
+    if late:
+        ops, mid, last = [0, 1, 2], list(range(3, k - 1)), [k - 1]
+        sets = {"operands": ops, "between": mid, "operands+between": ops + mid, "final=": last, "operands+final=": ops + last}
     rows = []
-    for L in ROUTE_LAYERS:
+    for L in layers:
         for name, ps in sets.items():
             x = got[L].clone(); x[:, ps] = got[L][donor][:, ps]
             lo = tail(phi, x, L, kv, pos)[m]
             e = effect(phi, lo0[m], lo, s[donor][m]); own = hit(phi, lo, s[m])
             rows.append([L, name, own, e[0], e[6]])
-            print(f"   L{L:2d} {name:9s} out: own s {own:.3f}  donor c' {e[0]:.3f} | KL {e[6]:.3f}", flush=True)
+            print(f"   L{L:2d} {name:16s} out: own s {own:.3f}  donor c' {e[0]:.3f} | KL {e[6]:.3f}", flush=True)
     return rows
 
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "same"
-    n = int(sys.argv[2]) if len(sys.argv) > 2 else {"same": 64, "cross": 32, "route": 24}[mode]
+    n = int(sys.argv[2]) if len(sys.argv) > 2 else {"same": 64, "cross": 32, "route": 24, "route_late": 24}[mode]
     torch.set_grad_enabled(False)
     phi = Phi2()
-    rows = {"same": run_same, "cross": run_cross, "route": run_route}[mode](phi, class_means(phi), n)
+    rows = {"same": run_same, "cross": run_cross, "route": run_route,
+            "route_late": lambda *x: run_route(*x, late=True)}[mode](phi, class_means(phi), n)
     with open(f"{OUT_DIR}/composition_{mode}.csv", "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["layer", "position", "out_own", "out_donor", "KL"] if mode == "route" else ["format", "patch", "layer", "t", "out_c", "out_c+1", "out_c-1", "dlogp_c", "dlogp_c+1", "dlogp_c-1", "KL"])
+        w.writerow(["layer", "position", "out_own", "out_donor", "KL"] if mode.startswith("route") else ["format", "patch", "layer", "t", "out_c", "out_c+1", "out_c-1", "dlogp_c", "dlogp_c+1", "dlogp_c-1", "KL"])
         w.writerows(rows)
 
 
