@@ -479,6 +479,14 @@ At L20 swapping either the operands or the final "=" alone breaks the answer (ow
 
 We swapped whole residual states and did not separate attention from MLPs, so this is consistent with their account, not a replication of it. What it adds here is a reason why the mid-layer bridge acts only as a next-token override: the position it writes to is the one that emits the answer.
 
+Hand-written weights, for comparison (background for the post, not evidence for the numbers above):
+
+- Mehta et al. (2026), "Interpretable weight-space programming builds transparent transformers and brain encoding models" (iWSP), arXiv:2611.18114. An agent writes a small network's weights from scratch, so it controls both what is written and what reads it. Lookup tables are explicitly allowed.
+- iWSP repository, github.com/csinva/weight-space-programming-autoresearch, `experiments/README.md`, line 60, commit `28ce33c`: "These tests ask whether Claude Opus 5.5 can predict what an edit will do from reading a real model's weights. Over 420 edits, the answer is mostly no." Quoted from the author's clone; not re-checked independently here, and the number is not in the paper.
+- Kundu (2026), "Same Fix, Different Weights: Replicating Weight-Space Programming with Claude", arXiv:2611.20953. Counterexample to "a pretrained model cannot be edited by hand": weight edits by Claude Opus 5.5 raise Qwen3.5-0.8B on MATH-500 from 6.7% to 51.4–58.1%. All of those edits act at the output, but the original study it replicates removed an internal direction, so this is not a rule.
+
+Interpretation, not a measurement: a hand-written table is only useful mid-network if something downstream already reads its format.
+
 **What does not follow.** These tests do not show that composition requires a written-out intermediate result (chain of thought). Phi-2 answers plain `a + b + 1 =` on 0.95 of prompts with no intermediate sum in the text. They show only that a value injected by this bridge is not used further.
 
 **Limits.** The routing result covers one few-shot format, plain sums, and one model. The `add1` format is weak evidence (0.34 correct unpatched). CE training through layers L..31 and WikiText PPL at mid layers were not done.
